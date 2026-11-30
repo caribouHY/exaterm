@@ -68,6 +68,9 @@ type ValidationField =
   | keyof ConnectionFormValidationState["telnet"]["errors"]
   | keyof ConnectionFormValidationState["serial"]["errors"];
 
+type FormValidationFeedback = ValidationFeedback<ValidationField>;
+const initialValidationFeedback = emptyValidationFeedback<ValidationField>();
+
 const attemptStatusLabels: Partial<Record<AttemptStatus, string>> = {
   preparing: "connection.progress_preparing",
   cancelling: "connection.progress_cancelling",
@@ -95,26 +98,34 @@ export default function ConnectionDialog({
   const [configLoadFailed, setConfigLoadFailed] = useState(false);
   const [tab, setTab] = useState<ConnectionType>("ssh");
   const [validationFeedback, setValidationFeedback] = useState<
-    Record<ConnectionType, ValidationFeedback<ValidationField>>
-  >(() => ({
-    ssh: emptyValidationFeedback(),
-    telnet: emptyValidationFeedback(),
-    serial: emptyValidationFeedback(),
-  }));
+    ReadonlyMap<ConnectionType, FormValidationFeedback>
+  >(() => new Map());
   const [validationFocusRequest, setValidationFocusRequest] = useState(0);
 
+  const updateValidationFeedback = useCallback(
+    (
+      type: ConnectionType,
+      update: (feedback: FormValidationFeedback) => FormValidationFeedback
+    ) => {
+      setValidationFeedback((current) => {
+        const previous = current.get(type) ?? initialValidationFeedback;
+        const feedback = update(previous);
+        return feedback === previous ? current : new Map(current).set(type, feedback);
+      });
+    },
+    []
+  );
+
   const editField = (type: ConnectionType, field: ValidationField) => {
-    setValidationFeedback((current) => {
-      const feedback = editValidationField(current[type], field);
-      return feedback === current[type] ? current : { ...current, [type]: feedback };
-    });
+    updateValidationFeedback(type, (feedback) => editValidationField(feedback, field));
   };
 
   const leaveField = (type: ConnectionType, field: ValidationField) => {
-    setValidationFeedback((current) => {
-      const feedback = leaveValidationField(current[type], field);
-      return feedback === current[type] ? current : { ...current, [type]: feedback };
-    });
+    updateValidationFeedback(type, (feedback) => leaveValidationField(feedback, field));
+  };
+
+  const getValidationFeedback = (type: ConnectionType) => {
+    return validationFeedback.get(type) ?? initialValidationFeedback;
   };
 
   const [error, setError] = useState("");
@@ -128,15 +139,12 @@ export default function ConnectionDialog({
   const selectEditingProfile = useCallback(
     (connectionType: "ssh" | "telnet", id: string) => {
       markEditingTargetChanged(connectionType);
-      setValidationFeedback((current) => ({
-        ...current,
-        [connectionType]: emptyValidationFeedback(),
-      }));
+      updateValidationFeedback(connectionType, () => initialValidationFeedback);
       setSelectedProfileIds((current) =>
         connectionType === "ssh" ? { ...current, ssh: id } : { ...current, telnet: id }
       );
     },
-    [markEditingTargetChanged]
+    [markEditingTargetChanged, updateValidationFeedback]
   );
   const [profileToDelete, setProfileToDelete] = useState<{
     connectionType: "ssh" | "telnet";
@@ -596,8 +604,8 @@ export default function ConnectionDialog({
   const canSubmit = shortcutsEnabled && !initializingFromTab && !connecting && !profileToDelete;
   const handleManualConnect = () => {
     if (!canSubmit) return;
-    setValidationFeedback((current) =>
-      current[tab].attempted ? current : { ...current, [tab]: { ...current[tab], attempted: true } }
+    updateValidationFeedback(tab, (feedback) =>
+      feedback.attempted ? feedback : { ...feedback, attempted: true }
     );
     if (canConnect) {
       void connectionActions.handleConnect();
@@ -797,7 +805,10 @@ export default function ConnectionDialog({
     terminalMode: sshTerminalMode,
     memo: sshMemo,
     externalControlEnabled: sshExternalControlEnabled,
-    validationErrors: visibleValidationErrors(formValidation.ssh.errors, validationFeedback.ssh),
+    validationErrors: visibleValidationErrors(
+      formValidation.ssh.errors,
+      getValidationFeedback("ssh")
+    ),
   };
   const sshFormActions: SshFormActions = {
     onCopyProfile: () => {
@@ -890,7 +901,7 @@ export default function ConnectionDialog({
     externalControlEnabled: telnetExternalControlEnabled,
     validationErrors: visibleValidationErrors(
       formValidation.telnet.errors,
-      validationFeedback.telnet
+      getValidationFeedback("telnet")
     ),
   };
   const telnetFormActions: TelnetFormActions = {
@@ -1005,7 +1016,7 @@ export default function ConnectionDialog({
         terminalMode: serialTerminalMode,
         validationErrors: visibleValidationErrors(
           formValidation.serial.errors,
-          validationFeedback.serial
+          getValidationFeedback("serial")
         ),
       }}
       serialActions={{
