@@ -382,7 +382,7 @@ export default function App() {
       terminalMode: TerminalMode = DEFAULT_TERMINAL_MODE,
       connectionInfo?: WorkspaceConnectionInfo
     ) => {
-      await terminalTabLifecycle.registerTerminalTab({
+      const registeredHere = await terminalTabLifecycle.registerTerminalTab({
         connectionType: type,
         sessionId,
         title,
@@ -392,9 +392,11 @@ export default function App() {
         terminalMode,
         connectionInfo,
       });
-      connectionReturnFocusRef.current = null;
-      // The workspace update may have activated the tab while the dialog was still open.
-      connectedSessionToFocusRef.current = sessionId;
+      if (registeredHere) {
+        connectionReturnFocusRef.current = null;
+        // The workspace update may have activated the tab while the dialog was still open.
+        connectedSessionToFocusRef.current = sessionId;
+      }
       setConnectionInitialValues(null);
       setShowConnection(false);
       if (logState.startFailed) {
@@ -1031,6 +1033,7 @@ export default function App() {
                 setShowConnection(false);
               }}
               onConnect={handleConnect}
+              onWorkspaceSnapshot={windowTabs.applyWorkspaceSnapshot}
             />
           </Suspense>
         </div>

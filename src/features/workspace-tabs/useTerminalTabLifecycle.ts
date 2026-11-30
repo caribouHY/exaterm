@@ -58,6 +58,7 @@ export function useTerminalTabLifecycle({
         manualLogFilePath: input.manualLogFilePath,
       });
       tabs.applyWorkspaceSnapshot(snapshot);
+      return tabs.getCurrentState().tabs.some((tab) => tab.sessionId === input.sessionId);
     },
     [tabs]
   );

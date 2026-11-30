@@ -648,10 +648,15 @@ pub async fn start_log_on_connection(
 #[tauri::command]
 pub async fn logger_start_on_connection(
     state: tauri::State<'_, LoggerState>,
+    workspace: tauri::State<'_, crate::workspace::WorkspaceState>,
     session_id: String,
     connection_type: String,
     target: String,
 ) -> Result<String, crate::command_error::BackendCommandError> {
+    // A GUI start whose IPC result was lost must finish before teardown flushes,
+    // or be rejected if the unregistered connection is already being ended.
+    let _operation = state.operation_lock(&session_id).await;
+    command_result(workspace.ensure_session_registration_open(&session_id))?;
     command_result(start_log_on_connection(&state, session_id, connection_type, target).await)
 }
 

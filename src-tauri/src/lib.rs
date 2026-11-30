@@ -294,6 +294,7 @@ pub fn run() {
             workspace::commands::workspace_tab_drag_update,
             workspace::commands::workspace_tab_move,
             workspace::commands::workspace_tab_register,
+            workspace::commands::workspace_unregistered_session_end,
             workspace::commands::workspace_tab_remove,
             workspace::commands::workspace_tab_close,
             workspace::commands::workspace_tab_reorder,

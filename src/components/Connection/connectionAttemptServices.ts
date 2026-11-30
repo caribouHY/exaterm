@@ -4,6 +4,7 @@ import type {
   Encoding,
   TerminalMode,
   WorkspaceConnectionInfo,
+  WorkspaceSnapshot,
   SavedConnection,
 } from "../../types";
 import type { ConnectionDialogProps, ProfileSelectionState } from "./connectionDialogTypes";
@@ -49,9 +50,8 @@ export function createConnectionDependencies(
   return {
     createRequestId: () => globalThis.crypto.randomUUID(),
     cancel: (type, requestId) => invoke<boolean>(`${type}_connect_cancel`, { requestId }),
-    disconnect: async (type, sessionId) => {
-      await invoke(`${type}_disconnect`, { sessionId });
-    },
+    endUnregistered: (sessionId) =>
+      invoke<WorkspaceSnapshot>("workspace_unregistered_session_end", { sessionId }),
     stopDiagnostics: () => {
       services.diagnostics.stop();
     },

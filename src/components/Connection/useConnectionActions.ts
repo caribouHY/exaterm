@@ -59,5 +59,6 @@ export const useConnectionActions = (
     handleCredentialCancel: controller.cancel,
     handleCancelConnection: controller.cancel,
     retryRegistration: controller.retryRegistration,
+    endUnregistered: controller.endUnregistered,
   };
 };

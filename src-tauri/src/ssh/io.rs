@@ -8,7 +8,8 @@ use russh::{ChannelId, Disconnect};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::task::JoinHandle;
 use tokio::time;
 
 use crate::logger;
@@ -24,6 +25,7 @@ pub(super) struct SshSession {
     pub(super) handle: russh::client::Handle<SshClientHandler>,
     pub(super) channel: Arc<Mutex<russh::ChannelWriteHalf<russh::client::Msg>>>,
     pub(super) jump_handle: Option<russh::client::Handle<SshHostKeyHandler>>,
+    pub(super) read_processor: SshReadProcessor,
 }
 
 pub(super) const SSH_READ_QUEUE_CAPACITY: usize = 1024;
@@ -182,7 +184,45 @@ pub struct SshState {
     pub(crate) host_key_prompts: SshHostKeyPromptState,
 }
 
-pub(super) type SshSessions = Arc<Mutex<HashMap<String, Arc<Mutex<SshSession>>>>>;
+pub(super) enum SshSessionEntry<T> {
+    Active(T),
+    Finalizing(watch::Receiver<bool>),
+}
+
+type SshSessionMap<T> = Arc<Mutex<HashMap<String, SshSessionEntry<T>>>>;
+pub(super) type SshSessions = SshSessionMap<SshSession>;
+
+pub(super) async fn start_ssh_cleanup<T, F, Fut>(
+    sessions: &SshSessionMap<T>,
+    session_id: &str,
+    cleanup: F,
+) -> Option<watch::Receiver<bool>>
+where
+    T: Send + 'static,
+    F: FnOnce(T) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut entries = sessions.lock().await;
+    let entry = entries.get_mut(session_id)?;
+    if let SshSessionEntry::Finalizing(completion) = entry {
+        return Some(completion.clone());
+    }
+    let (finished, completion) = watch::channel(false);
+    let SshSessionEntry::Active(session) =
+        std::mem::replace(entry, SshSessionEntry::Finalizing(completion.clone()))
+    else {
+        unreachable!();
+    };
+    let sessions = sessions.clone();
+    let session_id = session_id.to_owned();
+    tokio::spawn(async move {
+        cleanup(session).await;
+        let mut entries = sessions.lock().await;
+        finished.send_replace(true);
+        entries.remove(&session_id);
+    });
+    Some(completion)
+}
 
 impl SshState {
     pub fn new() -> Self {
@@ -220,23 +260,28 @@ impl Drop for SshClientHandler {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let app = self.app.clone();
+        runtime.spawn(self.begin_peer_cleanup());
+    }
+}
+
+impl SshClientHandler {
+    fn begin_peer_cleanup(&self) -> impl Future<Output = ()> + Send + 'static {
         let session_id = self.session_id.clone();
         let sessions = self.sessions.clone();
-        let terminals = self.terminals.clone();
-        let workspace = self.workspace.clone();
-        let logger = self.logger.clone();
-        runtime.spawn(async move {
-            mark_disconnected_impl(
-                &app,
-                &session_id,
-                &sessions,
-                &terminals,
-                &workspace,
-                logger.as_ref(),
-            )
+        let cleanup = SshCleanup {
+            app: self.app.clone(),
+            session_id: session_id.clone(),
+            terminals: self.terminals.clone(),
+            workspace: self.workspace.clone(),
+            logger: self.logger.clone(),
+        };
+        async move {
+            // The russh loop must keep running to service sends by the cleanup owner.
+            start_ssh_cleanup(&sessions, &session_id, |session| {
+                cleanup.run(session, false)
+            })
             .await;
-        });
+        }
     }
 }
 
@@ -330,22 +375,9 @@ impl russh::client::Handler for SshClientHandler {
         _channel: ChannelId,
         _session: &mut russh::client::Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let app = self.app.clone();
-        let session_id = self.session_id.clone();
-        let sessions = self.sessions.clone();
-        let terminals = self.terminals.clone();
-        let workspace = self.workspace.clone();
-        let logger = self.logger.clone();
+        let cleanup = self.begin_peer_cleanup();
         async move {
-            mark_disconnected_impl(
-                &app,
-                &session_id,
-                &sessions,
-                &terminals,
-                &workspace,
-                logger.as_ref(),
-            )
-            .await;
+            cleanup.await;
             Ok(())
         }
     }
@@ -354,22 +386,9 @@ impl russh::client::Handler for SshClientHandler {
         &mut self,
         reason: russh::client::DisconnectReason<Self::Error>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let app = self.app.clone();
-        let session_id = self.session_id.clone();
-        let sessions = self.sessions.clone();
-        let terminals = self.terminals.clone();
-        let workspace = self.workspace.clone();
-        let logger = self.logger.clone();
+        let cleanup = self.begin_peer_cleanup();
         async move {
-            mark_disconnected_impl(
-                &app,
-                &session_id,
-                &sessions,
-                &terminals,
-                &workspace,
-                logger.as_ref(),
-            )
-            .await;
+            cleanup.await;
             match reason {
                 russh::client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
                 russh::client::DisconnectReason::Error(error) => Err(error),
@@ -378,30 +397,62 @@ impl russh::client::Handler for SshClientHandler {
     }
 }
 
-async fn mark_disconnected_impl(
-    app: &AppHandle,
-    session_id: &str,
-    sessions: &SshSessions,
-    terminals: &TerminalControlState,
-    workspace: &WorkspaceState,
-    logger: Option<&LoggerState>,
-) {
-    let removed_session = sessions.lock().await.remove(session_id);
-    if let Some(session) = removed_session {
-        let session = session.lock().await;
-        if let Some(jump_handle) = &session.jump_handle {
-            let _ = jump_handle
-                .disconnect(Disconnect::ByApplication, "Target disconnected", "en")
+struct SshCleanup {
+    app: AppHandle,
+    session_id: String,
+    terminals: TerminalControlState,
+    workspace: WorkspaceState,
+    logger: Option<LoggerState>,
+}
+
+impl SshCleanup {
+    async fn run(self, session: SshSession, explicit: bool) {
+        if explicit {
+            {
+                let channel = session.channel.lock().await;
+                let _ = channel.eof().await;
+                let _ = channel.close().await;
+            }
+            let _ = session
+                .handle
+                .disconnect(Disconnect::ByApplication, "User disconnected", "en")
                 .await;
         }
-        let auto_close = terminals.mark_disconnected(session_id).await;
-        if let Some(snapshot) = workspace.mark_disconnected(session_id, auto_close).await {
-            emit_workspace_updated(app, &snapshot);
+        if let Some(jump_handle) = &session.jump_handle {
+            let reason = if explicit {
+                "User disconnected"
+            } else {
+                "Target disconnected"
+            };
+            let _ = jump_handle
+                .disconnect(Disconnect::ByApplication, reason, "en")
+                .await;
         }
-        let _ = app.emit("ssh://disconnected", session_id);
+        session.read_processor.finish().await;
+        let auto_close = self.terminals.mark_disconnected(&self.session_id).await;
+        if let Some(snapshot) = self
+            .workspace
+            .mark_disconnected(&self.session_id, auto_close)
+            .await
+        {
+            emit_workspace_updated(&self.app, &snapshot);
+        }
+        if let Some(logger) = &self.logger {
+            logger::clear_session_logs(logger, &self.session_id).await;
+        }
+        let _ = self.app.emit("ssh://disconnected", &self.session_id);
     }
-    if let Some(logger_state) = logger {
-        logger::clear_session_logs(logger_state, session_id).await;
+}
+
+pub(super) struct SshReadProcessor {
+    stop: oneshot::Sender<()>,
+    worker: JoinHandle<()>,
+}
+
+impl SshReadProcessor {
+    async fn finish(self) {
+        let _ = self.stop.send(());
+        let _ = self.worker.await;
     }
 }
 
@@ -410,27 +461,58 @@ pub(super) fn spawn_ssh_read_processor(
     session_id: &str,
     terminals: TerminalControlState,
     read_rx: mpsc::Receiver<SshReadRequest>,
-) {
+) -> SshReadProcessor {
     let app = app.clone();
     let session_id = session_id.to_string();
-    tokio::spawn(async move {
-        process_ssh_output(&terminals, &session_id, read_rx, |event, output| {
-            let _ = app.emit(event, output);
-        })
+    let (stop, stop_requested) = oneshot::channel();
+    let worker = tokio::spawn(async move {
+        process_ssh_output(
+            &terminals,
+            &session_id,
+            read_rx,
+            stop_requested,
+            |event, output| {
+                let _ = app.emit(event, output);
+            },
+        )
         .await;
     });
+    SshReadProcessor { stop, worker }
 }
 
 pub(super) async fn process_ssh_output(
     terminals: &TerminalControlState,
     session_id: &str,
     mut read_rx: mpsc::Receiver<SshReadRequest>,
+    mut stop_requested: oneshot::Receiver<()>,
     mut emit: impl FnMut(&str, TerminalOutputEvent),
 ) {
-    while let Some(request) = read_rx.recv().await {
+    let mut draining = false;
+    loop {
+        let request = tokio::select! {
+            biased;
+            _ = &mut stop_requested, if !draining => {
+                // The handler can still own senders while the disconnect request is in flight.
+                read_rx.close();
+                draining = true;
+                continue;
+            }
+            request = read_rx.recv() => request,
+        };
+        let Some(request) = request else { break };
         if let Some(output) = terminals.append_output(session_id, &request.data).await {
             emit(&request.stream_kind.event_name(session_id), output);
         }
+    }
+}
+
+async fn active_channel(
+    state: &SshState,
+    session_id: &str,
+) -> Result<Arc<Mutex<russh::ChannelWriteHalf<russh::client::Msg>>>, String> {
+    match state.sessions.lock().await.get(session_id) {
+        Some(SshSessionEntry::Active(session)) => Ok(session.channel.clone()),
+        _ => Err("Session not found".into()),
     }
 }
 
@@ -449,13 +531,9 @@ pub async fn write_data(
     session_id: &str,
     data: String,
 ) -> Result<(), String> {
-    let session = {
-        let sessions = state.sessions.lock().await;
-        sessions.get(session_id).ok_or("Session not found")?.clone()
-    };
+    let channel = active_channel(state, session_id).await?;
     let data = terminals.encode_input(session_id, &data).await?;
 
-    let channel = session.lock().await.channel.clone();
     run_ssh_channel_operation_with_timeout(
         SSH_WRITE_TIMEOUT,
         SSH_WRITE_TIMEOUT_ERROR,
@@ -480,15 +558,7 @@ pub async fn ssh_resize(
     cols: u32,
     rows: u32,
 ) -> Result<(), String> {
-    let session = {
-        let sessions = state.sessions.lock().await;
-        sessions
-            .get(&session_id)
-            .ok_or("Session not found")?
-            .clone()
-    };
-
-    let channel = session.lock().await.channel.clone();
+    let channel = active_channel(&state, &session_id).await?;
     run_ssh_channel_operation_with_timeout(
         SSH_RESIZE_TIMEOUT,
         SSH_RESIZE_TIMEOUT_ERROR,
@@ -534,31 +604,25 @@ pub(crate) async fn disconnect(
     logger: Option<&LoggerState>,
     session_id: &str,
 ) -> Result<(), String> {
-    let session = state.sessions.lock().await.remove(session_id);
-    if let Some(session) = session {
-        let session = session.lock().await;
-        {
-            let channel = session.channel.lock().await;
-            let _ = channel.eof().await;
-            let _ = channel.close().await;
-        }
-        let _ = session
-            .handle
-            .disconnect(Disconnect::ByApplication, "User disconnected", "en")
-            .await;
-        if let Some(jump_handle) = &session.jump_handle {
-            let _ = jump_handle
-                .disconnect(Disconnect::ByApplication, "User disconnected", "en")
-                .await;
-        }
-    }
-    let auto_close = terminals.mark_disconnected(session_id).await;
-    if let Some(snapshot) = workspace.mark_disconnected(session_id, auto_close).await {
-        emit_workspace_updated(app, &snapshot);
-    }
-    if let Some(logger) = logger {
+    let cleanup = SshCleanup {
+        app: app.clone(),
+        session_id: session_id.to_owned(),
+        terminals: terminals.clone(),
+        workspace: workspace.clone(),
+        logger: logger.cloned(),
+    };
+    if let Some(mut completion) = start_ssh_cleanup(&state.sessions, session_id, |session| {
+        cleanup.run(session, true)
+    })
+    .await
+    {
+        completion
+            .wait_for(|finished| *finished)
+            .await
+            .map_err(|_| "SSH disconnect task did not complete".to_string())?;
+    } else if let Some(logger) = logger {
+        // An automatic log can have started after the protocol was already finalized.
         logger::clear_session_logs(logger, session_id).await;
     }
-    let _ = app.emit("ssh://disconnected", session_id);
     Ok(())
 }

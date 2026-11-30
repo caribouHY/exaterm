@@ -20,6 +20,7 @@ interface ConnectionProgressDialogProps {
   cancelling: boolean;
   finalizing?: boolean;
   onRetry?: () => void;
+  endAction?: { label: string; pending: boolean; run: () => void };
   cancelError: string;
   roleLabel?: string;
   diagnostics?: {
@@ -39,6 +40,7 @@ export function ConnectionProgressDialog({
   cancelling,
   finalizing = false,
   onRetry,
+  endAction,
   cancelError,
   roleLabel,
   diagnostics,
@@ -65,7 +67,7 @@ export function ConnectionProgressDialog({
           <ModalTarget className="connection-progress-dialog__target">{target}</ModalTarget>
           <div className="connection-progress-dialog__status" role="status" aria-live="polite">
             {roleLabel && <span className="connection-progress-dialog__role">{roleLabel}</span>}
-            <ModalBusy>{statusLabel}</ModalBusy>
+            {endAction && !endAction.pending ? statusLabel : <ModalBusy>{statusLabel}</ModalBusy>}
           </div>
           {cancelError && (
             <div role="alert">
@@ -74,19 +76,31 @@ export function ConnectionProgressDialog({
           )}
           {diagnostics && <SshDiagnosticsPanel {...diagnostics} />}
         </ModalBody>
-        <ModalFooter className="connection-dialog__footer">
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onRetry ?? onCancel}
-            disabled={cancelling || finalizing}
-          >
-            {onRetry
-              ? t("connection.retry_registration")
-              : cancelling
-                ? t("connection.progress_cancelling")
-                : t("connection.cancel")}
-          </button>
+        <ModalFooter className="connection-dialog__footer connection-progress-dialog__footer">
+          {(!endAction || onRetry) && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={onRetry ?? onCancel}
+              disabled={cancelling || finalizing}
+            >
+              {onRetry
+                ? t("connection.retry_registration")
+                : cancelling
+                  ? t("connection.progress_cancelling")
+                  : t("connection.cancel")}
+            </button>
+          )}
+          {endAction && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={endAction.run}
+              disabled={endAction.pending}
+            >
+              {endAction.label}
+            </button>
+          )}
         </ModalFooter>
       </ModalFrame>
     </div>

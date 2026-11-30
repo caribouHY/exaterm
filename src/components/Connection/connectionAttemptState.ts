@@ -9,6 +9,8 @@ export type AttemptStatus =
   | "cancelling"
   | "finalizing"
   | "finalization_failed"
+  | "ending"
+  | "end_failed"
   | "complete";
 export interface AttemptSnapshot {
   status: AttemptStatus;
@@ -46,7 +48,9 @@ const transitions: Record<AttemptStatus, readonly AttemptStatus[]> = {
   connecting: ["cancelling", "finalizing", "editing"],
   cancelling: ["connecting", "finalizing", "editing"],
   finalizing: ["finalization_failed", "complete"],
-  finalization_failed: ["finalizing"],
+  finalization_failed: ["finalizing", "ending"],
+  ending: ["end_failed", "complete"],
+  end_failed: ["ending"],
   complete: [],
 };
 

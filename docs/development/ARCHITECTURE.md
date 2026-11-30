@@ -64,6 +64,8 @@ SSH credential preparation and protocol command construction remain separate fro
 
 Backend connection success starts finalization. A late cancellation response cannot reverse that transition. Logging starts at most once for the new session, terminal registration can retry using that same session, and history is recorded only after successful registration. A logging or history failure does not discard a successful connection. Existing sessions, terminal buffers, and logs are not reset by attempt transitions.
 
+After tab registration fails, the GUI can retry registration or end the connection. Ending reserves the unregistered session under the workspace placement lock and blocks subsequent registration. If the workspace already owns the session, the GUI refreshes its projection and leaves the tab in its current window. Otherwise the backend completes protocol teardown and flushes and stops that session's log before the dialog closes. A teardown failure allows only ending to be retried.
+
 When the dialog is disposed, pending preparation is abandoned and an in-flight connection is cancelled where possible. A late successful connection that has not entered terminal registration is released individually. If registration is already pending, the controller waits for its result: successful registration transfers ownership to the workspace, while failure releases the attempt's session after disposal. Normal dialog closure caused by successful registration does not disconnect that session.
 
 ## Backend Runtime
@@ -114,7 +116,7 @@ SSH session setup requests PTY allocation and shell startup sequentially, requir
 
 SSH keepalive settings are captured when a connection starts and applied to both target and jump transports through russh's protocol timer. Settings updates leave existing sessions unchanged. A keepalive timeout uses the existing disconnect owner to update session status and finish logs, applying the configured tab-close policy while preserving retained backend output.
 
-The target handler also schedules that same idempotent cleanup when it is dropped, because a failed tunnel shutdown can prevent russh from invoking its disconnect callback after the jump transport has exited.
+The target handler also schedules that same idempotent cleanup when it is dropped, because a failed tunnel shutdown can prevent russh from invoking its disconnect callback after the jump transport has exited. Peer and explicit disconnects share one cleanup operation. It drains accepted SSH output before flushing the session log, and explicit disconnect waits for that cleanup to finish.
 
 Serial disconnect closes input acceptance under the session lock and discards unsent application output. A separate shutdown coordinator survives caller cancellation, clears the driver output buffer after the writer exits, waits for the read, write, and receive-FIFO workers and every local port handle to be released, and finalizes session state and logging once. Concurrent explicit and error-triggered disconnects share that completion.
 

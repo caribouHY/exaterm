@@ -45,6 +45,7 @@ import { useSavedConnectionProfiles } from "./useSavedConnectionProfiles";
 import { useSshDiagnostics } from "./useSshDiagnostics";
 import { useStartupConnectionRequest } from "./useStartupConnectionRequest";
 import { createSerialPortDetection } from "./serialPortDetection";
+import type { AttemptStatus } from "./connectionAttemptState";
 
 import {
   isActiveConnectionFormValid,
@@ -54,12 +55,23 @@ import {
 } from "./connectionFormValidation";
 import "./ConnectionDialog.css";
 
+const attemptStatusLabels: Partial<Record<AttemptStatus, string>> = {
+  preparing: "connection.progress_preparing",
+  cancelling: "connection.progress_cancelling",
+  finalizing: "connection.progress_finalizing",
+  finalization_failed: "connection.registration_failed",
+  ending: "connection.progress_ending",
+  end_failed: "connection.end_failed",
+  complete: "connection.progress_finalizing",
+};
+
 export default function ConnectionDialog({
   shortcutsEnabled = true,
   initialValues,
   startupRequest,
   onStartupRequestHandled,
   onClose,
+  onWorkspaceSnapshot,
   onConnect,
 }: ConnectionDialogProps) {
   const { t, i18n } = useTranslation();
@@ -540,6 +552,13 @@ export default function ConnectionDialog({
   const attempt = connectionController.snapshot;
   const credentialPrompt = attempt.prompt;
   const connecting = attempt.status !== "editing";
+  const handleEndUnregistered = () => {
+    void connectionController.endUnregistered().then((snapshot) => {
+      if (!snapshot) return;
+      onWorkspaceSnapshot(snapshot);
+      onClose();
+    });
+  };
 
   const resetDirectSsh = useCallback(
     (request: Extract<NonNullable<typeof startupRequest>, { kind: "ssh" }>) => {
@@ -614,6 +633,7 @@ export default function ConnectionDialog({
     onCancelConnection: () => {
       void connectionActions.handleCancelConnection();
     },
+    onEndUnregistered: handleEndUnregistered,
     onConnect: () => {
       void connectionActions.handleConnect();
     },
@@ -670,19 +690,15 @@ export default function ConnectionDialog({
       diagnostics.progress?.requestId === attempt.requestId ? diagnostics.progress.progress : null;
     const finalizing = attempt.status === "finalizing" || attempt.status === "complete";
     const failed = attempt.status === "finalization_failed";
-    const statusKey = failed
-      ? "connection.registration_failed"
-      : finalizing
-        ? "connection.progress_finalizing"
-        : attempt.status === "cancelling"
-          ? "connection.progress_cancelling"
-          : attempt.status === "preparing"
-            ? "connection.progress_preparing"
-            : connectionType === "ssh" && progress
-              ? `connection.ssh_progress_${progress.phase}`
-              : connectionType === "serial"
-                ? "connection.serial_progress_opening"
-                : "connection.progress_connecting";
+    const ending = attempt.status === "ending";
+    const endFailed = attempt.status === "end_failed";
+    const statusKey =
+      attemptStatusLabels[attempt.status] ??
+      (connectionType === "ssh" && progress
+        ? `connection.ssh_progress_${progress.phase}`
+        : connectionType === "serial"
+          ? "connection.serial_progress_opening"
+          : "connection.progress_connecting");
     return (
       <ConnectionProgressDialog
         connectionType={connectionType}
@@ -690,6 +706,15 @@ export default function ConnectionDialog({
         statusLabel={t(statusKey)}
         cancelling={attempt.status === "cancelling"}
         finalizing={finalizing}
+        endAction={
+          failed || ending || endFailed
+            ? {
+                label: t(endFailed ? "connection.retry_end" : "connection.end_unregistered"),
+                pending: ending,
+                run: handleEndUnregistered,
+              }
+            : undefined
+        }
         cancelError={attempt.error || attempt.cancelError}
         roleLabel={progress?.target === "jump" ? t("connection.ssh_progress_jump") : ""}
         diagnostics={connectionType === "ssh" ? diagnosticsPanelProps : undefined}

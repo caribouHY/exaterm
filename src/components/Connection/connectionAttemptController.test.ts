@@ -5,6 +5,7 @@ import {
   type PreparationContext,
 } from "./connectionAttemptController";
 import { isConnectionCancellation } from "./connectionProtocolEvents";
+import type { WorkspaceSnapshot } from "../../types";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -19,6 +20,12 @@ const tick = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
 };
 const log = { isLogging: true, filePath: "test-log", startFailed: false };
+const workspaceSnapshot: WorkspaceSnapshot = {
+  revision: 1,
+  window_id: "main",
+  window: { window_id: "main", label: "main", tab_order: [] },
+  tabs: [],
+};
 const prompt = {
   phase: "target" as const,
   host: "example.invalid",
@@ -45,7 +52,7 @@ function setup(prepare?: (context: PreparationContext) => Promise<void>) {
       return plan;
     }),
     cancel: vi.fn(() => cancellation.promise),
-    disconnect: vi.fn(async () => {}),
+    endUnregistered: vi.fn(async (_sessionId: string) => workspaceSnapshot),
     stopDiagnostics: vi.fn(),
     errorMessage: () => "safe error",
     isCancellation: isConnectionCancellation,
@@ -61,6 +68,15 @@ function currentPrompt(h: ReturnType<typeof setup>) {
   expect(current).not.toBeNull();
   if (current === null) throw new Error("Expected a pending credential prompt.");
   return current;
+}
+
+async function failRegistration(h: ReturnType<typeof setup>) {
+  vi.mocked(h.plan.register).mockRejectedValueOnce(new Error("register"));
+  const pending = h.start();
+  await tick();
+  h.connection.resolve("session");
+  await pending;
+  expect(h.controller.getSnapshot().status).toBe("finalization_failed");
 }
 
 describe("connection attempt controller", () => {
@@ -278,26 +294,69 @@ describe("connection attempt controller", () => {
       filePath: null,
       startFailed: true,
     });
-    expect(h.deps.disconnect).not.toHaveBeenCalled();
+    expect(h.deps.endUnregistered).not.toHaveBeenCalled();
   });
   it("retries registration once with the same session and log without reconnecting", async () => {
     const h = setup();
-    vi.mocked(h.plan.register).mockRejectedValueOnce(new Error("register"));
-    const pending = h.start();
-    await tick();
-    h.connection.resolve("session");
-    await pending;
-    expect(h.controller.getSnapshot().status).toBe("finalization_failed");
+    await failRegistration(h);
     await h.controller.cancel();
     void h.start();
     const retry = h.controller.retryRegistration();
     void h.controller.retryRegistration();
+    await expect(h.controller.endUnregistered()).resolves.toBeUndefined();
     await retry;
     expect(h.plan.connect).toHaveBeenCalledTimes(1);
     expect(h.plan.startLog).toHaveBeenCalledTimes(1);
     expect(h.plan.register).toHaveBeenCalledTimes(2);
     expect(h.plan.register).toHaveBeenLastCalledWith("session", log);
     expect(h.plan.recordHistory).toHaveBeenCalledTimes(1);
+    expect(h.deps.endUnregistered).not.toHaveBeenCalled();
+  });
+  it("waits for ending to complete and blocks another end or registration retry", async () => {
+    const h = setup();
+    await failRegistration(h);
+    const cleanup = deferred<WorkspaceSnapshot>();
+    h.deps.endUnregistered.mockReturnValueOnce(cleanup.promise);
+
+    const ending = h.controller.endUnregistered();
+    expect(h.controller.getSnapshot().status).toBe("ending");
+    await expect(h.controller.endUnregistered()).resolves.toBeUndefined();
+    await h.controller.retryRegistration();
+    expect(h.plan.register).toHaveBeenCalledOnce();
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
+    expect(h.plan.clearCredentials).not.toHaveBeenCalled();
+
+    cleanup.resolve(workspaceSnapshot);
+    await expect(ending).resolves.toBe(workspaceSnapshot);
+    expect(h.controller.getSnapshot().status).toBe("complete");
+    expect(h.plan.clearCredentials).toHaveBeenCalledOnce();
+    expect(h.plan.recordHistory).not.toHaveBeenCalled();
+  });
+  it("retries cleanup of the same session after a failure without reopening registration", async () => {
+    const h = setup();
+    await failRegistration(h);
+    h.deps.endUnregistered.mockRejectedValueOnce(new Error("cleanup"));
+
+    await expect(h.controller.endUnregistered()).resolves.toBeUndefined();
+    expect(h.controller.getSnapshot().status).toBe("end_failed");
+    await h.controller.retryRegistration();
+    expect(h.plan.register).toHaveBeenCalledOnce();
+    await expect(h.controller.endUnregistered()).resolves.toBe(workspaceSnapshot);
+    expect(h.deps.endUnregistered.mock.calls).toEqual([["session"], ["session"]]);
+    expect(h.controller.getSnapshot().status).toBe("complete");
+  });
+  it("lets in-flight cleanup finish after dispose without requesting a second closure", async () => {
+    const h = setup();
+    await failRegistration(h);
+    const cleanup = deferred<WorkspaceSnapshot>();
+    h.deps.endUnregistered.mockReturnValueOnce(cleanup.promise);
+    const ending = h.controller.endUnregistered();
+    h.controller.dispose();
+    expect(h.plan.clearCredentials).not.toHaveBeenCalled();
+    cleanup.resolve(workspaceSnapshot);
+    await expect(ending).resolves.toBeUndefined();
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
+    expect(h.plan.clearCredentials).toHaveBeenCalledOnce();
   });
   it("does not roll back a registered session on history failure", async () => {
     const h = setup();
@@ -307,7 +366,7 @@ describe("connection attempt controller", () => {
     h.connection.resolve("session");
     await pending;
     expect(h.controller.getSnapshot().status).toBe("complete");
-    expect(h.deps.disconnect).not.toHaveBeenCalled();
+    expect(h.deps.endUnregistered).not.toHaveBeenCalled();
   });
   it("disconnects only its own unregistered session after dispose during connect", async () => {
     const h = setup();
@@ -316,7 +375,7 @@ describe("connection attempt controller", () => {
     h.controller.dispose();
     h.connection.resolve("orphan");
     await pending;
-    expect(h.deps.disconnect).toHaveBeenCalledExactlyOnceWith("ssh", "orphan");
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("orphan");
     expect(h.plan.register).not.toHaveBeenCalled();
   });
   it("preserves a session when registration unmounts the dialog", async () => {
@@ -328,7 +387,7 @@ describe("connection attempt controller", () => {
     await tick();
     h.connection.resolve("session");
     await pending;
-    expect(h.deps.disconnect).not.toHaveBeenCalled();
+    expect(h.deps.endUnregistered).not.toHaveBeenCalled();
     expect(h.plan.recordHistory).toHaveBeenCalledTimes(1);
   });
   it("waits for pending registration before cleaning up on dispose", async () => {
@@ -340,21 +399,17 @@ describe("connection attempt controller", () => {
     h.connection.resolve("session");
     await tick();
     h.controller.dispose();
-    expect(h.deps.disconnect).not.toHaveBeenCalled();
+    expect(h.deps.endUnregistered).not.toHaveBeenCalled();
     registration.reject(new Error("register"));
     await pending;
-    expect(h.deps.disconnect).toHaveBeenCalledExactlyOnceWith("ssh", "session");
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
   });
   it("releases a session on dispose after registration failure", async () => {
     const h = setup();
-    vi.mocked(h.plan.register).mockRejectedValue(new Error("register"));
-    const pending = h.start();
-    await tick();
-    h.connection.resolve("session");
-    await pending;
+    await failRegistration(h);
     h.controller.dispose();
     await tick();
-    expect(h.deps.disconnect).toHaveBeenCalledExactlyOnceWith("ssh", "session");
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
   });
   it("releases a session after dispose while logging", async () => {
     const gate = deferred<typeof log>();
@@ -367,7 +422,7 @@ describe("connection attempt controller", () => {
     h.controller.dispose();
     gate.resolve(log);
     await pending;
-    expect(h.deps.disconnect).toHaveBeenCalledExactlyOnceWith("ssh", "session");
+    expect(h.deps.endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
     expect(h.plan.register).not.toHaveBeenCalled();
   });
   it("releases credentials on dispose while prompting", async () => {

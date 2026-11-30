@@ -4,6 +4,8 @@ use super::model::{
     WorkspaceWindowCreateResult,
 };
 use super::state::WorkspaceState;
+use crate::terminal_control::TerminalProtocol;
+use std::future::Future;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
@@ -280,9 +282,101 @@ pub async fn workspace_tab_register(
     input: WorkspaceTabRegisterInput,
     terminals: tauri::State<'_, crate::terminal_control::TerminalControlState>,
 ) -> Result<WorkspaceSnapshot, String> {
-    let snapshot = state.register_session_tab(input, &terminals).await;
+    let snapshot = state.register_gui_session_tab(input, &terminals).await?;
     emit_workspace_updated(&app, &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn workspace_unregistered_session_end(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, WorkspaceState>,
+    terminals: tauri::State<'_, crate::terminal_control::TerminalControlState>,
+    session_id: String,
+) -> Result<WorkspaceSnapshot, crate::command_error::BackendCommandError> {
+    command_result(
+        async {
+            let protocol = terminals
+                .session_info(&session_id)
+                .await
+                .ok_or("Session not found")?
+                .protocol;
+            state
+                .end_unregistered_session_with(
+                    window.label().to_owned(),
+                    session_id.clone(),
+                    move || async move {
+                        finish_unregistered_session_cleanup(
+                            disconnect_workspace_session(&app, protocol, &session_id),
+                            &app.state::<crate::logger::LoggerState>(),
+                            &session_id,
+                        )
+                        .await
+                    },
+                )
+                .await
+        }
+        .await,
+    )
+}
+
+pub(crate) async fn finish_unregistered_session_cleanup(
+    disconnect: impl Future<Output = Result<(), String>>,
+    logger: &crate::logger::LoggerState,
+    session_id: &str,
+) -> Result<(), String> {
+    let disconnected = disconnect.await;
+    // A protocol may have finalized before GUI logging started. Flush again even
+    // if its disconnect reported an error after completing the shutdown.
+    let _operation = logger.operation_lock(session_id).await;
+    let log_stopped = crate::logger::stop_manual_log(logger, session_id).await;
+    disconnected.and(log_stopped)
+}
+
+async fn disconnect_workspace_session(
+    app: &AppHandle,
+    protocol: TerminalProtocol,
+    session_id: &str,
+) -> Result<(), String> {
+    let terminals = app.state::<crate::terminal_control::TerminalControlState>();
+    let workspace = app.state::<WorkspaceState>();
+    let logger = app.state::<crate::logger::LoggerState>();
+    match protocol {
+        TerminalProtocol::Ssh => {
+            crate::ssh::disconnect(
+                app,
+                &app.state::<crate::ssh::SshState>(),
+                &terminals,
+                &workspace,
+                Some(&logger),
+                session_id,
+            )
+            .await
+        }
+        TerminalProtocol::Serial => {
+            crate::serial::disconnect(
+                app,
+                &app.state::<crate::serial::SerialState>(),
+                &terminals,
+                &workspace,
+                Some(&logger),
+                session_id,
+            )
+            .await
+        }
+        TerminalProtocol::Telnet => {
+            crate::telnet::disconnect(
+                app,
+                &app.state::<crate::telnet::TelnetState>(),
+                &terminals,
+                &workspace,
+                Some(&logger),
+                session_id,
+            )
+            .await
+        }
+    }
 }
 
 #[tauri::command]
@@ -366,43 +460,8 @@ pub async fn workspace_tab_close(
                         &tab.session_id,
                     )
                     .await?;
-                    let terminals =
-                        close_app.state::<crate::terminal_control::TerminalControlState>();
-                    match tab.connection_type {
-                        crate::terminal_control::TerminalProtocol::Ssh => {
-                            crate::ssh::disconnect(
-                                &close_app,
-                                &close_app.state::<crate::ssh::SshState>(),
-                                &terminals,
-                                &workspace,
-                                Some(&logger),
-                                &tab.session_id,
-                            )
-                            .await
-                        }
-                        crate::terminal_control::TerminalProtocol::Serial => {
-                            crate::serial::disconnect(
-                                &close_app,
-                                &close_app.state::<crate::serial::SerialState>(),
-                                &terminals,
-                                &workspace,
-                                Some(&logger),
-                                &tab.session_id,
-                            )
-                            .await
-                        }
-                        crate::terminal_control::TerminalProtocol::Telnet => {
-                            crate::telnet::disconnect(
-                                &close_app,
-                                &close_app.state::<crate::telnet::TelnetState>(),
-                                &terminals,
-                                &workspace,
-                                Some(&logger),
-                                &tab.session_id,
-                            )
-                            .await
-                        }
-                    }
+                    disconnect_workspace_session(&close_app, tab.connection_type, &tab.session_id)
+                        .await
                 },
                 move |snapshot| emit_workspace_updated(&app, snapshot),
             )

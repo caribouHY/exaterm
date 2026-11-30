@@ -3,6 +3,14 @@ import type { EffectCallback } from "react";
 import { useConnectionDialogShortcuts } from "./useConnectionDialogShortcuts";
 import { createConnectionAttemptController } from "./connectionAttemptController";
 import type { AttemptStatus } from "./connectionAttemptState";
+import type { WorkspaceSnapshot } from "../../types";
+
+const workspaceSnapshot: WorkspaceSnapshot = {
+  revision: 1,
+  window_id: "main",
+  window: { window_id: "main", label: "main", tab_order: [] },
+  tabs: [],
+};
 
 const effects = vi.hoisted(() => ({ cleanups: [] as (() => void)[] }));
 vi.mock("react", () => ({
@@ -21,6 +29,7 @@ function mount(overrides: Partial<Parameters<typeof useConnectionDialogShortcuts
     onClose: vi.fn(),
     onCloseCredentialPrompt: vi.fn(),
     onCancelConnection: vi.fn(),
+    onEndUnregistered: vi.fn(),
     onConnect: vi.fn(),
     ...overrides,
   };
@@ -86,23 +95,36 @@ describe("connection dialog shortcuts", () => {
     expect(params.onClose).not.toHaveBeenCalled();
   });
 
-  it.each(["cancelling", "finalizing", "finalization_failed", "complete"] as const)(
+  it.each(["cancelling", "finalizing", "ending", "complete"] as const)(
     "ignores Escape during %s",
     (attemptStatus) => {
       const params = mount({ attemptStatus });
       keydown();
       expect(params.onClose).not.toHaveBeenCalled();
       expect(params.onCancelConnection).not.toHaveBeenCalled();
+      expect(params.onEndUnregistered).not.toHaveBeenCalled();
     }
   );
 
-  it.each(["editing", "preparing", "connecting"] as const)(
+  it.each(["finalization_failed", "end_failed"] as const)(
+    "requests ending instead of closing the dialog during %s",
+    (attemptStatus) => {
+      const params = mount({ attemptStatus });
+      keydown();
+      expect(params.onEndUnregistered).toHaveBeenCalledOnce();
+      expect(params.onCancelConnection).not.toHaveBeenCalled();
+      expect(params.onClose).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["editing", "preparing", "connecting", "finalization_failed", "end_failed"] as const)(
     "ignores held Escape during %s",
     (attemptStatus) => {
       const params = mount({ attemptStatus });
       keydown("Escape", { repeat: true });
       expect(params.onClose).not.toHaveBeenCalled();
       expect(params.onCancelConnection).not.toHaveBeenCalled();
+      expect(params.onEndUnregistered).not.toHaveBeenCalled();
     }
   );
 
@@ -150,7 +172,7 @@ describe("connection dialog shortcuts", () => {
     });
     const cancel = vi.fn(async () => true);
     const register = vi.fn(async () => {});
-    const disconnect = vi.fn(async () => {});
+    const endUnregistered = vi.fn(async () => workspaceSnapshot);
     const controller = createConnectionAttemptController({
       createRequestId: () => "request",
       prepare: async () => ({
@@ -161,7 +183,7 @@ describe("connection dialog shortcuts", () => {
         recordHistory: async () => {},
       }),
       cancel,
-      disconnect,
+      endUnregistered,
       stopDiagnostics: () => {},
       errorMessage: () => "safe error",
       isCancellation: () => true,
@@ -184,6 +206,52 @@ describe("connection dialog shortcuts", () => {
     expect(controller.getSnapshot().status).toBe("editing");
     expect(params.onClose).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
-    expect(disconnect).not.toHaveBeenCalled();
+    expect(endUnregistered).not.toHaveBeenCalled();
+  });
+
+  it("shares the end action across rapid Escape and button interactions", async () => {
+    let resolveCleanup!: (snapshot: WorkspaceSnapshot) => void;
+    const cleanup = new Promise<WorkspaceSnapshot>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    const endUnregistered = vi.fn(() => cleanup);
+    const controller = createConnectionAttemptController({
+      createRequestId: () => "request",
+      prepare: async () => ({
+        type: "ssh" as const,
+        connect: async () => "session",
+        startLog: async () => ({ isLogging: false, filePath: null, startFailed: false }),
+        register: async () => {
+          throw new Error("registration failed");
+        },
+        recordHistory: async () => {},
+      }),
+      cancel: vi.fn(async () => true),
+      endUnregistered,
+      stopDiagnostics: () => {},
+      errorMessage: () => "safe error",
+      isCancellation: () => false,
+    });
+    await controller.start("ssh", {});
+    const onReturn = vi.fn();
+    const onEndUnregistered = async () => {
+      const snapshot = await controller.endUnregistered();
+      if (snapshot) onReturn(snapshot);
+    };
+    mount({
+      attemptStatus: controller.getSnapshot().status,
+      onEndUnregistered: () => {
+        void onEndUnregistered();
+      },
+    });
+
+    const clicked = onEndUnregistered();
+    keydown();
+    keydown();
+    expect(endUnregistered).toHaveBeenCalledExactlyOnceWith("session");
+    expect(onReturn).not.toHaveBeenCalled();
+    resolveCleanup(workspaceSnapshot);
+    await clicked;
+    expect(onReturn).toHaveBeenCalledExactlyOnceWith(workspaceSnapshot);
   });
 });

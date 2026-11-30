@@ -44,6 +44,126 @@ async fn session_tab_registration_preserves_disconnect_in_both_orders() {
     }
 }
 
+#[tokio::test]
+async fn ending_an_unregistered_session_rejects_late_registration() {
+    use crate::terminal_control::TerminalControlState;
+    use tokio::sync::oneshot;
+
+    let workspace = WorkspaceState::new();
+    let terminals = TerminalControlState::new();
+    workspace
+        .register_window("main".into(), "main".into(), true)
+        .await;
+    terminals
+        .register_session("s1".into(), TerminalProtocol::Ssh, "synthetic".into())
+        .await;
+    let (started, started_rx) = oneshot::channel();
+    let (finish, finish_rx) = oneshot::channel();
+    let end = tokio::spawn({
+        let workspace = workspace.clone();
+        async move {
+            workspace
+                .end_unregistered_session_with("main".into(), "s1".into(), || async move {
+                    started.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Err("synthetic teardown failure".into())
+                })
+                .await
+        }
+    });
+
+    started_rx.await.unwrap();
+    assert!(workspace
+        .register_gui_session_tab(input("s1", Some("main")), &terminals)
+        .await
+        .is_err());
+    end.abort();
+    assert!(end.await.unwrap_err().is_cancelled());
+    let retry = workspace.end_unregistered_session_with("main".into(), "s1".into(), || async {
+        panic!("ending must share work after the initial caller is gone")
+    });
+    tokio::pin!(retry);
+    assert!(futures::poll!(&mut retry).is_pending());
+    finish.send(()).unwrap();
+    assert_eq!(retry.await.unwrap_err(), "synthetic teardown failure");
+
+    assert!(workspace
+        .register_gui_session_tab(input("s1", Some("main")), &terminals)
+        .await
+        .is_err());
+    assert!(workspace
+        .end_unregistered_session_with("main".into(), "s1".into(), || async { Ok(()) })
+        .await
+        .unwrap()
+        .tabs
+        .is_empty());
+
+    assert!(workspace
+        .register_gui_session_tab(input("s1", Some("main")), &terminals)
+        .await
+        .is_err());
+    assert!(workspace
+        .end_unregistered_session_with("main".into(), "s1".into(), || async {
+            panic!("a completed end must not run teardown again")
+        })
+        .await
+        .unwrap()
+        .tabs
+        .is_empty());
+}
+
+#[tokio::test]
+async fn ending_or_retrying_after_registration_preserves_a_moved_tab() {
+    use crate::terminal_control::{TerminalControlState, TerminalStatus};
+
+    let workspace = WorkspaceState::new();
+    let terminals = TerminalControlState::new();
+    workspace
+        .register_window("main".into(), "main".into(), true)
+        .await;
+    workspace
+        .register_window("other".into(), "other".into(), false)
+        .await;
+    terminals
+        .register_session("s1".into(), TerminalProtocol::Ssh, "synthetic".into())
+        .await;
+    let mut registration = input("s1", Some("main"));
+    registration.is_manual_logging = true;
+    registration.manual_log_file_path = Some("synthetic.log".into());
+    workspace
+        .register_gui_session_tab(registration, &terminals)
+        .await
+        .unwrap();
+    workspace
+        .move_tab("s1".into(), "main".into(), "other".into(), 0)
+        .await
+        .unwrap();
+    let before = workspace.snapshot_for_window("other".into()).await;
+
+    let ended = workspace
+        .end_unregistered_session_with("main".into(), "s1".into(), || async {
+            panic!("a workspace-owned session must keep its connection and log")
+        })
+        .await
+        .unwrap();
+    assert_eq!(ended.window_id, "main");
+    assert!(ended.tabs.is_empty());
+
+    let retried = workspace
+        .register_gui_session_tab(input("s1", Some("main")), &terminals)
+        .await
+        .unwrap();
+    assert_eq!(retried.window_id, "main");
+    assert!(retried.tabs.is_empty());
+    assert_eq!(workspace.snapshot_for_window("other".into()).await, before);
+    assert!(before.tabs[0].is_connected);
+    assert!(before.tabs[0].is_manual_logging);
+    assert_eq!(
+        terminals.session_info("s1").await.unwrap().status,
+        TerminalStatus::Connected
+    );
+}
+
 fn model_with_tab() -> WorkspaceModel {
     let mut model = WorkspaceModel::default();
     ensure_window(&mut model, "main", "main");

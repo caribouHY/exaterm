@@ -11,6 +11,10 @@
   overflow-y: auto;
 }
 
+.connection-progress-dialog__footer {
+  flex-wrap: wrap;
+}
+
 .connection-progress-dialog__target {
   overflow-wrap: anywhere;
 }
