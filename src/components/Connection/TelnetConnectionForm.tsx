@@ -52,6 +52,9 @@ export function TelnetConnectionForm({
             onChange={(event) => {
               formActions.onHostChange(event.target.value);
             }}
+            onBlur={() => {
+              formActions.onFieldBlur("host");
+            }}
             placeholder="192.168.1.1"
             required
             aria-invalid={Boolean(errors.host)}
@@ -71,8 +74,18 @@ export function TelnetConnectionForm({
             onChange={(event) => {
               formActions.onPortChange(event.target.value);
             }}
+            onBlur={() => {
+              formActions.onFieldBlur("port");
+            }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (
+                event.key === "Enter" &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229 &&
+                !event.repeat
+              ) {
                 formActions.onPortEnter();
               }
             }}

@@ -5,7 +5,7 @@ import type { AttemptStatus } from "./connectionAttemptState";
 interface UseConnectionDialogShortcutsParams {
   attemptStatus: AttemptStatus;
   enabled: boolean;
-  canConnect: boolean;
+  canSubmit: boolean;
   credentialPrompt: SshCredentialPrompt | null;
   onClose: () => void;
   onCloseCredentialPrompt: () => void;
@@ -17,7 +17,7 @@ interface UseConnectionDialogShortcutsParams {
 export const useConnectionDialogShortcuts = ({
   attemptStatus,
   enabled,
-  canConnect,
+  canSubmit,
   credentialPrompt,
   onClose,
   onCloseCredentialPrompt,
@@ -46,11 +46,7 @@ export const useConnectionDialogShortcuts = ({
 
     const handleSubmitShortcut = (event: KeyboardEvent) => {
       event.preventDefault();
-      if (attemptStatus !== "editing" && !credentialPrompt) return;
-      if (credentialPrompt) {
-        return;
-      }
-      if (!canConnect) return;
+      if (event.repeat || attemptStatus !== "editing" || credentialPrompt || !canSubmit) return;
       onConnect();
     };
 
@@ -72,7 +68,7 @@ export const useConnectionDialogShortcuts = ({
   }, [
     attemptStatus,
     enabled,
-    canConnect,
+    canSubmit,
     credentialPrompt,
     onClose,
     onCloseCredentialPrompt,

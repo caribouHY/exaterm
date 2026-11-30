@@ -23,6 +23,7 @@ interface ConnectionSearchSelectProps {
   value: string;
   sections: ConnectionSearchSection[];
   onChange: (value: string) => void;
+  onBlur?: () => void;
   searchable?: boolean;
   triggerId?: string;
   required?: boolean;
@@ -59,6 +60,7 @@ export function ConnectionSearchSelect({
   value,
   sections,
   onChange,
+  onBlur,
   searchable = true,
   triggerId,
   required,
@@ -233,6 +235,7 @@ export function ConnectionSearchSelect({
         }
         aria-expanded={open}
         aria-controls={open ? `${id}-list` : undefined}
+        onBlur={onBlur}
         onClick={() => {
           if (open) close(false);
           else show();
