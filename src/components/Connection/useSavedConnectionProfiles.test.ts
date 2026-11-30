@@ -5,7 +5,10 @@ import { createProfileCopy } from "./connectionProfileCopy";
 import { useSavedConnectionProfiles } from "./useSavedConnectionProfiles";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("react", () => ({ useRef: (value: unknown) => ({ current: value }) }));
+vi.mock("react", () => ({
+  useCallback: (callback: unknown) => callback,
+  useRef: (value: unknown) => ({ current: value }),
+}));
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -82,7 +85,7 @@ describe("saving a copied profile", () => {
       t: (key) => key,
     });
     const pending = controller.saveProfile(source.id, () => source, onSaved);
-    controller.preserveDraft("ssh");
+    controller.markEditingTargetChanged("ssh");
     const saved = { saved_connections: [source] } as AppConfig;
     complete(saved);
     await pending;
@@ -96,16 +99,21 @@ describe("saving a copied profile", () => {
   });
 
   it("does not suppress another protocol's save completion", async () => {
-    vi.mocked(invoke).mockResolvedValue({ saved_connections: [source] });
+    const renamedProfile = { ...source, id: "renamed router" };
+    vi.mocked(invoke).mockResolvedValue({ saved_connections: [renamedProfile] });
     const onSaved = vi.fn();
     const controller = useSavedConnectionProfiles({
       setConfig: vi.fn(),
       setError: vi.fn(),
       t: (key) => key,
     });
-    const pending = controller.saveProfile(source.id, () => source, onSaved);
-    controller.preserveDraft("telnet");
+    const pending = controller.saveProfile(source.id, () => renamedProfile, onSaved);
+    controller.markEditingTargetChanged("telnet");
     await pending;
-    expect(onSaved).toHaveBeenCalledExactlyOnceWith(source);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("config_saved_connection_upsert", {
+      previousId: source.id,
+      profile: renamedProfile,
+    });
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(renamedProfile);
   });
 });
