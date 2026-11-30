@@ -29,6 +29,7 @@ export function SerialConnectionForm({ formState, formActions }: SerialConnectio
             label={t("connection.port")}
             value={formState.selectedPort}
             onChange={formActions.onSelectedPortChange}
+            onBlur={formActions.onSelectedPortBlur}
             options={
               formState.ports.length === 0
                 ? [{ value: "", label: t(EMPTY_PORT_LIST_LABELS[formState.portDetectionStatus]) }]

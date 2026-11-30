@@ -7,6 +7,7 @@
 - Allow ending a connection after tab registration fails and return to the previous view after the session and its log are closed.
 - Keep the current SSH or Telnet profile selected when another profile finishes saving.
 - Improve the readability of connection status text, the Connect shortcut, and connection form guidance.
+- Show connection field errors after editing or trying to connect, and announce the selected connection type to screen readers.
 
 ## v0.10.3
 

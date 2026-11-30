@@ -115,6 +115,7 @@ export interface NetworkFormActions {
 }
 
 export interface SshFormActions extends NetworkFormActions {
+  onFieldBlur: (field: keyof SshConnectionValidationErrors) => void;
   onUsernameChange: (value: string) => void;
   onAuthMethodChange: (value: string) => void;
   onPrivateKeyPathChange: (value: string) => void;
@@ -139,6 +140,7 @@ export interface TelnetFormState extends NetworkFormState {
 }
 
 export interface TelnetFormActions extends NetworkFormActions {
+  onFieldBlur: (field: keyof TelnetConnectionValidationErrors) => void;
   onPortEnter: () => void;
 }
 
@@ -157,6 +159,7 @@ export interface SerialFormState {
 export interface SerialFormActions {
   onRefreshPorts: () => void;
   onSelectedPortChange: (value: string) => void;
+  onSelectedPortBlur: () => void;
   onBaudRateChange: (value: string) => void;
   onDataBitsChange: (value: string) => void;
   onParityChange: (value: string) => void;

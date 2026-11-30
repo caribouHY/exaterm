@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConnectionHistoryEntry, ConnectionType, SavedConnection } from "../../types";
 import {
@@ -24,7 +24,6 @@ import type {
   TelnetFormActions,
   TelnetFormState,
 } from "./connectionDialogTypes";
-import type { useConnectionActions } from "./useConnectionActions";
 import type { useSshDiagnostics } from "./useSshDiagnostics";
 
 interface ConnectionDialogViewProps {
@@ -32,7 +31,9 @@ interface ConnectionDialogViewProps {
   tab: ConnectionType;
   setTab: (value: ConnectionType) => void;
   connecting: boolean;
-  canConnect: boolean;
+  canSubmit: boolean;
+  onSubmit: () => void;
+  validationFocusRequest: number;
   error: string;
   historyError: string;
   shortcutText: string;
@@ -56,7 +57,6 @@ interface ConnectionDialogViewProps {
     onToggleExpanded: () => void;
     onCopy: () => void;
   };
-  connectionActions: ReturnType<typeof useConnectionActions>;
   onClose: () => void;
   onOverlayMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
   onOverlayClick: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -67,7 +67,9 @@ export function ConnectionDialogView({
   tab,
   setTab,
   connecting,
-  canConnect,
+  canSubmit,
+  onSubmit,
+  validationFocusRequest,
   error,
   historyError,
   shortcutText,
@@ -85,14 +87,15 @@ export function ConnectionDialogView({
   serialFormState,
   serialActions,
   diagnosticsPanelProps,
-  connectionActions,
   onClose,
   onOverlayMouseDown,
   onOverlayClick,
 }: ConnectionDialogViewProps) {
   const { t } = useTranslation();
   const isNetworkConnection = tab !== "serial";
+  const overlayRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
+  const previousValidationFocusRequest = useRef(validationFocusRequest);
   const groupNames = groupSavedProfiles([...sshProfiles, ...telnetProfiles]).flatMap(({ name }) =>
     name === null ? [] : [name]
   );
@@ -101,8 +104,20 @@ export function ConnectionDialogView({
     if (error) errorRef.current?.focus();
   }, [error]);
 
+  useLayoutEffect(() => {
+    if (previousValidationFocusRequest.current === validationFocusRequest) return;
+    previousValidationFocusRequest.current = validationFocusRequest;
+    const overlay = overlayRef.current;
+    if (!overlay || overlay.closest("[inert]")) return;
+    const target =
+      overlay.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      overlay.querySelector<HTMLElement>("#connection-serial-port");
+    target?.focus();
+  }, [validationFocusRequest]);
+
   return (
     <div
+      ref={overlayRef}
       className="ui-overlay connection-overlay"
       inert={inert}
       onMouseDown={onOverlayMouseDown}
@@ -130,6 +145,7 @@ export function ConnectionDialogView({
         <div className="connection-dialog__tabs">
           <button
             className={`connection-dialog__tab ${tab === "ssh" ? "connection-dialog__tab--active" : ""}`}
+            aria-pressed={tab === "ssh"}
             onClick={() => {
               setTab("ssh");
             }}
@@ -138,6 +154,7 @@ export function ConnectionDialogView({
           </button>
           <button
             className={`connection-dialog__tab ${tab === "telnet" ? "connection-dialog__tab--active" : ""}`}
+            aria-pressed={tab === "telnet"}
             onClick={() => {
               setTab("telnet");
             }}
@@ -146,6 +163,7 @@ export function ConnectionDialogView({
           </button>
           <button
             className={`connection-dialog__tab ${tab === "serial" ? "connection-dialog__tab--active" : ""}`}
+            aria-pressed={tab === "serial"}
             onClick={() => {
               setTab("serial");
             }}
@@ -216,10 +234,8 @@ export function ConnectionDialogView({
               </button>
               <button
                 className="btn btn-primary connection-dialog__connect"
-                disabled={!canConnect}
-                onClick={() => {
-                  void connectionActions.handleConnect();
-                }}
+                disabled={!canSubmit}
+                onClick={onSubmit}
               >
                 {t("connection.connect")}{" "}
                 <span className="connection-dialog__shortcut">{shortcutText}</span>

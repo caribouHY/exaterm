@@ -24,7 +24,7 @@ function mount(overrides: Partial<Parameters<typeof useConnectionDialogShortcuts
   const params = {
     attemptStatus: "editing" as AttemptStatus,
     enabled: true,
-    canConnect: true,
+    canSubmit: true,
     credentialPrompt: null,
     onClose: vi.fn(),
     onCloseCredentialPrompt: vi.fn(),
@@ -39,7 +39,14 @@ function mount(overrides: Partial<Parameters<typeof useConnectionDialogShortcuts
 
 function keydown(
   key = "Escape",
-  options: { repeat?: boolean; ctrlKey?: boolean; consumed?: boolean } = {}
+  options: {
+    repeat?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    consumed?: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+  } = {}
 ) {
   const event = new Event("keydown", { cancelable: true });
   Object.assign(event, { key, repeat: false, ctrlKey: false, metaKey: false, ...options });
@@ -143,17 +150,32 @@ describe("connection dialog shortcuts", () => {
     expect(params.onClose).not.toHaveBeenCalled();
   });
 
-  it("preserves Ctrl+Enter submission only for a connectable editing form", () => {
-    const params = mount();
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "routes a manual submit shortcut to the editing form",
+    (modifiers) => {
+      const params = mount();
+      keydown("Enter", modifiers);
+      expect(params.onConnect).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("does not submit when a blocking dialog or initialization prevents it", () => {
+    const params = mount({ canSubmit: false });
     keydown("Enter", { ctrlKey: true });
-    expect(params.onConnect).toHaveBeenCalledOnce();
+    expect(params.onConnect).not.toHaveBeenCalled();
   });
 
-  it.each(["editing", "connecting"] as const)(
-    "does not submit an unavailable form during %s",
-    (attemptStatus) => {
-      const params = mount({ attemptStatus, canConnect: false });
-      keydown("Enter", { ctrlKey: true });
+  it("does not resubmit an active connection attempt", () => {
+    const params = mount({ attemptStatus: "connecting" });
+    keydown("Enter", { ctrlKey: true });
+    expect(params.onConnect).not.toHaveBeenCalled();
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
+    "ignores submit during IME composition or key repeat",
+    (options) => {
+      const params = mount();
+      keydown("Enter", { ctrlKey: true, ...options });
       expect(params.onConnect).not.toHaveBeenCalled();
     }
   );

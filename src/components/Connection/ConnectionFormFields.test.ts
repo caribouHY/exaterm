@@ -64,6 +64,7 @@ describe("consistent connection dropdowns", () => {
         formActions: {
           onRefreshPorts: vi.fn(),
           onSelectedPortChange: vi.fn(),
+          onSelectedPortBlur: vi.fn(),
           onBaudRateChange: vi.fn(),
           onDataBitsChange: vi.fn(),
           onParityChange: vi.fn(),

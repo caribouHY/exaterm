@@ -52,8 +52,21 @@ import {
   validateSerialConnectionForm,
   validateSshConnectionForm,
   validateTelnetConnectionForm,
+  type ConnectionFormValidationState,
 } from "./connectionFormValidation";
+import {
+  editValidationField,
+  emptyValidationFeedback,
+  leaveValidationField,
+  visibleValidationErrors,
+  type ValidationFeedback,
+} from "./connectionValidationFeedback";
 import "./ConnectionDialog.css";
+
+type ValidationField =
+  | keyof ConnectionFormValidationState["ssh"]["errors"]
+  | keyof ConnectionFormValidationState["telnet"]["errors"]
+  | keyof ConnectionFormValidationState["serial"]["errors"];
 
 const attemptStatusLabels: Partial<Record<AttemptStatus, string>> = {
   preparing: "connection.progress_preparing",
@@ -81,6 +94,29 @@ export default function ConnectionDialog({
   const [initialValuesApplied, setInitialValuesApplied] = useState(false);
   const [configLoadFailed, setConfigLoadFailed] = useState(false);
   const [tab, setTab] = useState<ConnectionType>("ssh");
+  const [validationFeedback, setValidationFeedback] = useState<
+    Record<ConnectionType, ValidationFeedback<ValidationField>>
+  >(() => ({
+    ssh: emptyValidationFeedback(),
+    telnet: emptyValidationFeedback(),
+    serial: emptyValidationFeedback(),
+  }));
+  const [validationFocusRequest, setValidationFocusRequest] = useState(0);
+
+  const editField = (type: ConnectionType, field: ValidationField) => {
+    setValidationFeedback((current) => {
+      const feedback = editValidationField(current[type], field);
+      return feedback === current[type] ? current : { ...current, [type]: feedback };
+    });
+  };
+
+  const leaveField = (type: ConnectionType, field: ValidationField) => {
+    setValidationFeedback((current) => {
+      const feedback = leaveValidationField(current[type], field);
+      return feedback === current[type] ? current : { ...current, [type]: feedback };
+    });
+  };
+
   const [error, setError] = useState("");
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [selectedProfileIds, setSelectedProfileIds] = useState({ ssh: "", telnet: "" });
@@ -92,6 +128,10 @@ export default function ConnectionDialog({
   const selectEditingProfile = useCallback(
     (connectionType: "ssh" | "telnet", id: string) => {
       markEditingTargetChanged(connectionType);
+      setValidationFeedback((current) => ({
+        ...current,
+        [connectionType]: emptyValidationFeedback(),
+      }));
       setSelectedProfileIds((current) =>
         connectionType === "ssh" ? { ...current, ssh: id } : { ...current, telnet: id }
       );
@@ -491,6 +531,7 @@ export default function ConnectionDialog({
       const selected = await open({ multiple: false });
       if (!selected || Array.isArray(selected)) return;
       setError("");
+      if (selected !== privateKeyPath) editField("ssh", "privateKeyPath");
       setPrivateKeyPath(selected);
     } catch {
       // Dialog cancellation and platform errors should not disturb the form.
@@ -552,6 +593,18 @@ export default function ConnectionDialog({
   const attempt = connectionController.snapshot;
   const credentialPrompt = attempt.prompt;
   const connecting = attempt.status !== "editing";
+  const canSubmit = shortcutsEnabled && !initializingFromTab && !connecting && !profileToDelete;
+  const handleManualConnect = () => {
+    if (!canSubmit) return;
+    setValidationFeedback((current) =>
+      current[tab].attempted ? current : { ...current, [tab]: { ...current[tab], attempted: true } }
+    );
+    if (canConnect) {
+      void connectionActions.handleConnect();
+      return;
+    }
+    setValidationFocusRequest((current) => current + 1);
+  };
   const handleEndUnregistered = () => {
     void connectionController.endUnregistered().then((snapshot) => {
       if (!snapshot) return;
@@ -626,7 +679,7 @@ export default function ConnectionDialog({
   useConnectionDialogShortcuts({
     attemptStatus: attempt.status,
     enabled: shortcutsEnabled,
-    canConnect: canConnect && !profileToDelete,
+    canSubmit,
     credentialPrompt,
     onClose: profileToDelete ? cancelProfileDeletion : onClose,
     onCloseCredentialPrompt: connectionActions.handleCredentialCancel,
@@ -634,9 +687,7 @@ export default function ConnectionDialog({
       void connectionActions.handleCancelConnection();
     },
     onEndUnregistered: handleEndUnregistered,
-    onConnect: () => {
-      void connectionActions.handleConnect();
-    },
+    onConnect: handleManualConnect,
   });
 
   const handleOverlayMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -746,7 +797,7 @@ export default function ConnectionDialog({
     terminalMode: sshTerminalMode,
     memo: sshMemo,
     externalControlEnabled: sshExternalControlEnabled,
-    validationErrors: formValidation.ssh.errors,
+    validationErrors: visibleValidationErrors(formValidation.ssh.errors, validationFeedback.ssh),
   };
   const sshFormActions: SshFormActions = {
     onCopyProfile: () => {
@@ -779,14 +830,17 @@ export default function ConnectionDialog({
     },
     onHostChange: (value) => {
       setError("");
+      editField("ssh", "host");
       setHost(value);
     },
     onPortChange: (value) => {
       setError("");
+      editField("ssh", "port");
       setPort(value);
     },
     onUsernameChange: (value) => {
       setError("");
+      editField("ssh", "username");
       setUsername(value);
     },
     onAuthMethodChange: (value) => {
@@ -795,10 +849,14 @@ export default function ConnectionDialog({
     },
     onPrivateKeyPathChange: (value) => {
       setError("");
+      editField("ssh", "privateKeyPath");
       setPrivateKeyPath(value);
     },
     onSelectPrivateKeyFile: () => {
       void selectSshAuthFile();
+    },
+    onFieldBlur: (field) => {
+      leaveField("ssh", field);
     },
     onJumpProfileChange: handleJumpProfileChange,
     onEncodingChange: (value) => {
@@ -830,7 +888,10 @@ export default function ConnectionDialog({
     terminalMode: telnetTerminalMode,
     memo: telnetMemo,
     externalControlEnabled: telnetExternalControlEnabled,
-    validationErrors: formValidation.telnet.errors,
+    validationErrors: visibleValidationErrors(
+      formValidation.telnet.errors,
+      validationFeedback.telnet
+    ),
   };
   const telnetFormActions: TelnetFormActions = {
     onCopyProfile: () => {
@@ -863,15 +924,18 @@ export default function ConnectionDialog({
     },
     onHostChange: (value) => {
       setError("");
+      editField("telnet", "host");
       setTelnetHost(value);
     },
     onPortChange: (value) => {
       setError("");
+      editField("telnet", "port");
       setTelnetPort(value);
     },
-    onPortEnter: () => {
-      if (canConnect) void connectionActions.handleConnect();
+    onFieldBlur: (field) => {
+      leaveField("telnet", field);
     },
+    onPortEnter: handleManualConnect,
     onEncodingChange: (value) => {
       setError("");
       setTelnetEncoding(normalizeEncoding(value));
@@ -901,7 +965,9 @@ export default function ConnectionDialog({
         setTab(value);
       }}
       connecting={connecting}
-      canConnect={canConnect}
+      canSubmit={canSubmit}
+      onSubmit={handleManualConnect}
+      validationFocusRequest={validationFocusRequest}
       error={
         initializingFromTab && configLoadFailed && !config
           ? t("settings.load_failed")
@@ -937,7 +1003,10 @@ export default function ConnectionDialog({
         parity,
         stopBits,
         terminalMode: serialTerminalMode,
-        validationErrors: formValidation.serial.errors,
+        validationErrors: visibleValidationErrors(
+          formValidation.serial.errors,
+          validationFeedback.serial
+        ),
       }}
       serialActions={{
         onRefreshPorts: () => {
@@ -946,7 +1015,13 @@ export default function ConnectionDialog({
         },
         onSelectedPortChange: (value) => {
           setError("");
+          if (value !== selectedPort && ports.some((port) => port.name === value)) {
+            editField("serial", "selectedPort");
+          }
           serialPortDetection.select(value);
+        },
+        onSelectedPortBlur: () => {
+          leaveField("serial", "selectedPort");
         },
         onBaudRateChange: (value) => {
           setError("");
@@ -970,7 +1045,6 @@ export default function ConnectionDialog({
         },
       }}
       diagnosticsPanelProps={diagnosticsPanelProps}
-      connectionActions={connectionActions}
       onClose={onClose}
       onOverlayMouseDown={handleOverlayMouseDown}
       onOverlayClick={handleOverlayClick}

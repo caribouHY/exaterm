@@ -95,6 +95,9 @@ export function SshConnectionForm({
             onChange={(event) => {
               formActions.onHostChange(event.target.value);
             }}
+            onBlur={() => {
+              formActions.onFieldBlur("host");
+            }}
             placeholder="192.168.1.1"
             required
             aria-invalid={Boolean(errors.host)}
@@ -113,6 +116,9 @@ export function SshConnectionForm({
             value={formState.port}
             onChange={(event) => {
               formActions.onPortChange(event.target.value);
+            }}
+            onBlur={() => {
+              formActions.onFieldBlur("port");
             }}
             required
             min={1}
@@ -134,6 +140,9 @@ export function SshConnectionForm({
           value={formState.username}
           onChange={(event) => {
             formActions.onUsernameChange(event.target.value);
+          }}
+          onBlur={() => {
+            formActions.onFieldBlur("username");
           }}
           placeholder="admin"
           required
@@ -174,7 +183,14 @@ function SshPrivateKeyField({
       >
         {t("connection.private_key_path")}
       </ConnectionFieldLabelHtml>
-      <div className="connection-dialog__file-row">
+      <div
+        className="connection-dialog__file-row"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            formActions.onFieldBlur("privateKeyPath");
+          }
+        }}
+      >
         <input
           id="connection-ssh-private-key"
           className="input"
