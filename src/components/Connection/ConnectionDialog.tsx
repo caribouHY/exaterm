@@ -72,6 +72,20 @@ export default function ConnectionDialog({
   const [error, setError] = useState("");
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [selectedProfileIds, setSelectedProfileIds] = useState({ ssh: "", telnet: "" });
+  const { saveProfile, markEditingTargetChanged } = useSavedConnectionProfiles({
+    setConfig,
+    setError,
+    t,
+  });
+  const selectEditingProfile = useCallback(
+    (connectionType: "ssh" | "telnet", id: string) => {
+      markEditingTargetChanged(connectionType);
+      setSelectedProfileIds((current) =>
+        connectionType === "ssh" ? { ...current, ssh: id } : { ...current, telnet: id }
+      );
+    },
+    [markEditingTargetChanged]
+  );
   const [profileToDelete, setProfileToDelete] = useState<{
     connectionType: "ssh" | "telnet";
     id: string;
@@ -194,7 +208,7 @@ export default function ConnectionDialog({
     sshProfiles,
     telnetProfiles,
     selectedProfileIds,
-    setSelectedProfileIds,
+    selectEditingProfile,
     sshSetters: {
       setProfileName: setSshProfileName,
       setGroup: setSshGroup,
@@ -237,7 +251,7 @@ export default function ConnectionDialog({
       if (profile) {
         profileSelection.applySshProfile(profile);
       } else {
-        setSelectedProfileIds((current) => ({ ...current, ssh: "" }));
+        selectEditingProfile("ssh", "");
         setSshProfileName("");
         setSshGroup("");
       }
@@ -267,7 +281,7 @@ export default function ConnectionDialog({
     if (profile) {
       profileSelection.applyTelnetProfile(profile);
     } else {
-      setSelectedProfileIds((current) => ({ ...current, telnet: "" }));
+      selectEditingProfile("telnet", "");
       setTelnetProfileName("");
       setTelnetGroup("");
     }
@@ -281,6 +295,7 @@ export default function ConnectionDialog({
     initialValues,
     initialValuesApplied,
     profileSelection,
+    selectEditingProfile,
     sshProfiles,
     startupRequest,
     t,
@@ -294,7 +309,7 @@ export default function ConnectionDialog({
         ? info.jump_profile_id
         : "";
     setError("");
-    setSelectedProfileIds((current) => ({ ...current, ssh: "" }));
+    selectEditingProfile("ssh", "");
     setSelectedHistoryIds((current) => ({ ...current, ssh: entry.id }));
     setSshProfileName("");
     setSshGroup("");
@@ -317,7 +332,7 @@ export default function ConnectionDialog({
   const applyTelnetHistory = (entry: ConnectionHistoryEntry) => {
     if (entry.connection_info.kind !== "telnet") return;
     setError("");
-    setSelectedProfileIds((current) => ({ ...current, telnet: "" }));
+    selectEditingProfile("telnet", "");
     setSelectedHistoryIds((current) => ({ ...current, telnet: entry.id }));
     setTelnetProfileName("");
     setTelnetGroup("");
@@ -362,10 +377,8 @@ export default function ConnectionDialog({
     );
   };
 
-  const savedProfiles = useSavedConnectionProfiles({ setConfig, setError, t });
-
   const handleSaveSshProfile = (reportError: (error: string) => void) => {
-    void savedProfiles.saveProfile(
+    void saveProfile(
       selectedProfileIds.ssh,
       () =>
         createSshProfile({
@@ -392,7 +405,7 @@ export default function ConnectionDialog({
   };
 
   const handleSaveTelnetProfile = (reportError: (error: string) => void) => {
-    void savedProfiles.saveProfile(
+    void saveProfile(
       selectedProfileIds.telnet,
       () =>
         createTelnetProfile({
@@ -447,9 +460,7 @@ export default function ConnectionDialog({
         id,
       });
       setConfig(savedConfig);
-      setSelectedProfileIds((current) =>
-        connectionType === "ssh" ? { ...current, ssh: "" } : { ...current, telnet: "" }
-      );
+      selectEditingProfile(connectionType, "");
       if (connectionType === "ssh") {
         profileSelection.resetSshProfileFields();
       } else {
@@ -532,7 +543,7 @@ export default function ConnectionDialog({
 
   const resetDirectSsh = useCallback(
     (request: Extract<NonNullable<typeof startupRequest>, { kind: "ssh" }>) => {
-      setSelectedProfileIds((current) => ({ ...current, ssh: "" }));
+      selectEditingProfile("ssh", "");
       setSelectedHistoryIds((current) => ({ ...current, ssh: "" }));
       setSshProfileName("");
       setSshGroup("");
@@ -545,19 +556,22 @@ export default function ConnectionDialog({
       setEncoding("utf-8");
       setSshTerminalMode(DEFAULT_TERMINAL_MODE);
     },
-    []
+    [selectEditingProfile]
   );
 
-  const resetDirectTelnet = useCallback((target: string, requestPort?: number | null) => {
-    setSelectedProfileIds((current) => ({ ...current, telnet: "" }));
-    setSelectedHistoryIds((current) => ({ ...current, telnet: "" }));
-    setTelnetProfileName("");
-    setTelnetGroup("");
-    setTelnetHost(target);
-    setTelnetPort(String(requestPort ?? 23));
-    setTelnetEncoding("utf-8");
-    setTelnetTerminalMode(DEFAULT_TERMINAL_MODE);
-  }, []);
+  const resetDirectTelnet = useCallback(
+    (target: string, requestPort?: number | null) => {
+      selectEditingProfile("telnet", "");
+      setSelectedHistoryIds((current) => ({ ...current, telnet: "" }));
+      setTelnetProfileName("");
+      setTelnetGroup("");
+      setTelnetHost(target);
+      setTelnetPort(String(requestPort ?? 23));
+      setTelnetEncoding("utf-8");
+      setTelnetTerminalMode(DEFAULT_TERMINAL_MODE);
+    },
+    [selectEditingProfile]
+  );
 
   useStartupConnectionRequest({
     startupRequest,
@@ -568,7 +582,7 @@ export default function ConnectionDialog({
     onStartupRequestHandled,
     setError,
     setTab,
-    setSelectedProfileIds,
+    selectEditingProfile,
     applySshProfile: (profile, overridePort) => {
       setSelectedHistoryIds((current) => ({ ...current, ssh: "" }));
       profileSelection.applySshProfile(profile, overridePort);
@@ -719,7 +733,6 @@ export default function ConnectionDialog({
         setError(t("connection.profile_copy_unavailable"));
         return false;
       }
-      savedProfiles.preserveDraft("ssh");
       setError("");
       setSelectedHistoryIds((current) => ({ ...current, ssh: "" }));
       return true;
@@ -804,7 +817,6 @@ export default function ConnectionDialog({
         setError(t("connection.profile_copy_unavailable"));
         return false;
       }
-      savedProfiles.preserveDraft("telnet");
       setError("");
       setSelectedHistoryIds((current) => ({ ...current, telnet: "" }));
       return true;

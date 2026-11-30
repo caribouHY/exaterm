@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep the current SSH or Telnet profile selected when another profile finishes saving.
 - Improve the readability of connection status text, the Connect shortcut, and connection form guidance.
 
 ## v0.10.3

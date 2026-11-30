@@ -1,4 +1,4 @@
-import { useCallback, type Dispatch, type SetStateAction } from "react";
+import { useCallback } from "react";
 import type { Encoding, SavedConnection, SshAuthMethod, TerminalMode } from "../../types";
 import { DEFAULT_TERMINAL_MODE, normalizeTerminalMode } from "../../utils/terminalModes";
 import type { ProfileSelectionState } from "./connectionDialogTypes";
@@ -13,7 +13,7 @@ interface UseConnectionProfileSelectionParams {
   sshProfiles: SavedConnection[];
   telnetProfiles: SavedConnection[];
   selectedProfileIds: ProfileSelectionState;
-  setSelectedProfileIds: Dispatch<SetStateAction<ProfileSelectionState>>;
+  selectEditingProfile: (connectionType: "ssh" | "telnet", id: string) => void;
   sshSetters: {
     setProfileName: (value: string) => void;
     setGroup: (value: string) => void;
@@ -44,7 +44,7 @@ export const useConnectionProfileSelection = ({
   sshProfiles,
   telnetProfiles,
   selectedProfileIds,
-  setSelectedProfileIds,
+  selectEditingProfile,
   sshSetters,
   telnetSetters,
 }: UseConnectionProfileSelectionParams) => {
@@ -86,25 +86,25 @@ export const useConnectionProfileSelection = ({
 
   const applySshProfile = useCallback(
     (profile: SavedConnection, overridePort?: number | null) => {
-      setSelectedProfileIds((current) => ({ ...current, ssh: profile.id }));
+      selectEditingProfile("ssh", profile.id);
       applySshProfileFields(profile, overridePort);
     },
-    [setSelectedProfileIds, applySshProfileFields]
+    [selectEditingProfile, applySshProfileFields]
   );
 
   const applyTelnetProfile = useCallback(
     (profile: SavedConnection, overridePort?: number | null) => {
-      setSelectedProfileIds((current) => ({ ...current, telnet: profile.id }));
+      selectEditingProfile("telnet", profile.id);
       applyTelnetProfileFields(profile, overridePort);
     },
-    [setSelectedProfileIds, applyTelnetProfileFields]
+    [selectEditingProfile, applyTelnetProfileFields]
   );
 
   const copySshProfile = (baseName: string): boolean => {
     const source = sshProfiles.find((profile) => profile.id === selectedProfileIds.ssh);
     if (!source) return false;
     applySshProfileFields(createProfileCopy(source, sshProfiles, baseName));
-    setSelectedProfileIds((current) => ({ ...current, ssh: "" }));
+    selectEditingProfile("ssh", "");
     return true;
   };
 
@@ -112,7 +112,7 @@ export const useConnectionProfileSelection = ({
     const source = telnetProfiles.find((profile) => profile.id === selectedProfileIds.telnet);
     if (!source) return false;
     applyTelnetProfileFields(createProfileCopy(source, telnetProfiles, baseName));
-    setSelectedProfileIds((current) => ({ ...current, telnet: "" }));
+    selectEditingProfile("telnet", "");
     return true;
   };
 
@@ -139,28 +139,28 @@ export const useConnectionProfileSelection = ({
 
   const handleSelectSshProfile = useCallback(
     (id: string) => {
-      setSelectedProfileIds((current) => ({ ...current, ssh: id }));
+      selectEditingProfile("ssh", id);
       if (!id) {
         resetSshProfileFields();
         return;
       }
       const profile = sshProfiles.find((entry) => entry.id === id);
-      if (profile) applySshProfile(profile);
+      if (profile) applySshProfileFields(profile);
     },
-    [applySshProfile, resetSshProfileFields, setSelectedProfileIds, sshProfiles]
+    [applySshProfileFields, resetSshProfileFields, selectEditingProfile, sshProfiles]
   );
 
   const handleSelectTelnetProfile = useCallback(
     (id: string) => {
-      setSelectedProfileIds((current) => ({ ...current, telnet: id }));
+      selectEditingProfile("telnet", id);
       if (!id) {
         resetTelnetProfileFields();
         return;
       }
       const profile = telnetProfiles.find((entry) => entry.id === id);
-      if (profile) applyTelnetProfile(profile);
+      if (profile) applyTelnetProfileFields(profile);
     },
-    [applyTelnetProfile, resetTelnetProfileFields, setSelectedProfileIds, telnetProfiles]
+    [applyTelnetProfileFields, resetTelnetProfileFields, selectEditingProfile, telnetProfiles]
   );
 
   return {

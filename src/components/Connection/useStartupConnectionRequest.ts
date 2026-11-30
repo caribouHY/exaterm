@@ -1,6 +1,5 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { SavedConnection, StartupCliRequest } from "../../types";
-import type { ProfileSelectionState } from "./connectionDialogTypes";
 
 interface UseStartupConnectionRequestParams {
   startupRequest?: StartupCliRequest | null;
@@ -11,7 +10,7 @@ interface UseStartupConnectionRequestParams {
   onStartupRequestHandled?: () => void;
   setError: (value: string) => void;
   setTab: (value: "ssh" | "telnet" | "serial") => void;
-  setSelectedProfileIds: React.Dispatch<React.SetStateAction<ProfileSelectionState>>;
+  selectEditingProfile: (connectionType: "ssh" | "telnet", id: string) => void;
   applySshProfile: (profile: SavedConnection, overridePort?: number | null) => void;
   applyTelnetProfile: (profile: SavedConnection, overridePort?: number | null) => void;
   resetDirectSsh: (request: Extract<StartupCliRequest, { kind: "ssh" }>) => void;
@@ -30,7 +29,7 @@ export const useStartupConnectionRequest = ({
   onStartupRequestHandled,
   setError,
   setTab,
-  setSelectedProfileIds,
+  selectEditingProfile,
   applySshProfile,
   applyTelnetProfile,
   resetDirectSsh,
@@ -85,7 +84,7 @@ export const useStartupConnectionRequest = ({
     const profileName = startupRequest.profile_name ?? "";
     const profile = sshProfiles.find((entry) => entry.id === profileName);
     if (!profile) {
-      setSelectedProfileIds((current) => ({ ...current, ssh: "" }));
+      selectEditingProfile("ssh", "");
       setSshProfileName(profileName);
       setError(t("connection.startup_profile_not_found", { profile: profileName }));
       return;
@@ -107,7 +106,7 @@ export const useStartupConnectionRequest = ({
     resetDirectTelnet,
     setError,
     setPendingStartupConnect,
-    setSelectedProfileIds,
+    selectEditingProfile,
     setSshProfileName,
     setTab,
     sshProfiles,
