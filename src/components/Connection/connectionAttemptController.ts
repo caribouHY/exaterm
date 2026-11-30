@@ -1,4 +1,4 @@
-import type { ConnectionType } from "../../types";
+import type { ConnectionType, WorkspaceSnapshot } from "../../types";
 import type { ConnectionLogState } from "../../features/terminal-logging/connectionLogModel";
 import type { SshCredentialPrompt } from "./connectionDialogTypes";
 import {
@@ -25,7 +25,7 @@ export interface AttemptDependencies<Input> {
   createRequestId: () => string;
   prepare: (input: Input, context: PreparationContext) => Promise<ConnectionPlan>;
   cancel: (type: ConnectionType, requestId: string) => Promise<boolean>;
-  disconnect: (type: ConnectionType, sessionId: string) => Promise<void>;
+  endUnregistered: (sessionId: string) => Promise<WorkspaceSnapshot>;
   stopDiagnostics: () => void;
   errorMessage: (error: unknown) => string;
   isCancellation: (error: unknown) => boolean;
@@ -70,14 +70,14 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
       deps.stopDiagnostics();
     }
   };
-  const disconnect = async (attempt: AttemptRuntime) => {
-    if (!attempt.sessionId) return;
+  const endDisposedAttempt = async (attempt: AttemptRuntime) => {
     try {
-      await deps.disconnect(attempt.type, attempt.sessionId);
+      if (attempt.sessionId) await deps.endUnregistered(attempt.sessionId);
     } catch {
       console.error("Failed to release an unregistered connection.");
+    } finally {
+      release(attempt);
     }
-    attempt.sessionId = undefined;
   };
   const finish = (attempt: AttemptRuntime, error = "") => {
     if (!active(attempt)) return;
@@ -92,8 +92,7 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
       await plan.register(sessionId, log);
     } catch (error) {
       if (disposed) {
-        await disconnect(attempt);
-        release(attempt);
+        await endDisposedAttempt(attempt);
         return;
       }
       setStatus(attempt, "finalization_failed", { error: deps.errorMessage(error) });
@@ -134,8 +133,7 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
       setStatus(attempt, "connecting");
       attempt.sessionId = await attempt.plan.connect(attempt.requestId);
       if (!active(attempt)) {
-        await disconnect(attempt);
-        release(attempt);
+        await endDisposedAttempt(attempt);
         return;
       }
       setStatus(attempt, "finalizing");
@@ -146,8 +144,7 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
         attempt.log = { isLogging: false, filePath: null, startFailed: true };
       }
       if (disposed) {
-        await disconnect(attempt);
-        release(attempt);
+        await endDisposedAttempt(attempt);
         return;
       }
       await register(attempt);
@@ -213,6 +210,34 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
       setStatus(runtime, "finalizing");
       return register(runtime);
     },
+    endUnregistered: async () => {
+      const attempt = runtime;
+      const sessionId = attempt?.sessionId;
+      if (
+        !attempt ||
+        !sessionId ||
+        disposed ||
+        (snapshot.status !== "finalization_failed" && snapshot.status !== "end_failed")
+      ) {
+        return;
+      }
+      setStatus(attempt, "ending");
+      let workspaceSnapshot: WorkspaceSnapshot;
+      try {
+        workspaceSnapshot = await deps.endUnregistered(sessionId);
+      } catch {
+        if (active(attempt)) setStatus(attempt, "end_failed");
+        else {
+          console.error("Failed to release an unregistered connection.");
+          release(attempt);
+        }
+        return;
+      }
+      const shouldClose = active(attempt);
+      if (shouldClose) setStatus(attempt, "complete");
+      release(attempt);
+      return shouldClose ? workspaceSnapshot : undefined;
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;
@@ -224,10 +249,8 @@ export function createConnectionAttemptController<Input>(deps: AttemptDependenci
       attempt.credential = undefined;
       if (snapshot.status === "connecting")
         void deps.cancel(attempt.type, attempt.requestId).catch(() => {});
-      if (snapshot.status === "finalization_failed")
-        void disconnect(attempt).then(() => {
-          release(attempt);
-        });
+      if (snapshot.status === "finalization_failed" || snapshot.status === "end_failed")
+        void endDisposedAttempt(attempt);
     },
   };
 }

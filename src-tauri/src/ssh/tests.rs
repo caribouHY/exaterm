@@ -16,9 +16,10 @@ use super::diagnostics::{ssh_diagnostic_event_name, ssh_progress_event_name};
 use super::host_key::{HostKeyHandling, HostKeyVerifier};
 use super::io::{
     process_ssh_output, record_ssh_read_drop, run_ssh_channel_operation_with_timeout,
-    run_ssh_operation_with_timeout, ssh_read_overflow_event_name, SshReadDropNotice,
-    SshReadDropState, SshReadRequest, SshReadStreamKind, SSH_CONNECT_TIMEOUT_ERROR,
-    SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS, SSH_WRITE_ERROR, SSH_WRITE_TIMEOUT_ERROR,
+    run_ssh_operation_with_timeout, ssh_read_overflow_event_name, start_ssh_cleanup,
+    SshReadDropNotice, SshReadDropState, SshReadRequest, SshReadStreamKind, SshSessionEntry,
+    SSH_CONNECT_TIMEOUT_ERROR, SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS, SSH_WRITE_ERROR,
+    SSH_WRITE_TIMEOUT_ERROR,
 };
 use super::private_key_requires_passphrase;
 use super::profiles::normalize_profile_auth_method;
@@ -42,12 +43,14 @@ async fn stdout_and_extended_data_share_fifo_decoding_and_snapshot_cursors() {
     ] {
         tx.send(SshReadRequest { data, stream_kind }).await.unwrap();
     }
-    drop(tx);
+    let (stop, stop_requested) = tokio::sync::oneshot::channel();
+    stop.send(()).unwrap();
     let mut events = Vec::new();
-    process_ssh_output(&terminals, "s1", rx, |name, output| {
+    process_ssh_output(&terminals, "s1", rx, stop_requested, |name, output| {
         events.push((name.to_string(), output));
     })
     .await;
+    assert!(tx.is_closed());
     assert_eq!(events.len(), 3);
     assert_eq!(events[0].0, "ssh://data/s1");
     assert_eq!(events[0].1.output, "");
@@ -59,6 +62,30 @@ async fn stdout_and_extended_data_share_fifo_decoding_and_snapshot_cursors() {
     let snapshot = terminals.read_output("s1", 100).await.unwrap();
     assert_eq!(snapshot.output, "😀tail");
     assert_eq!(snapshot.cursor, events[2].1.cursor);
+}
+
+#[tokio::test]
+async fn an_explicit_disconnect_waits_for_peer_cleanup_without_taking_ownership() {
+    let sessions = Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::from([
+        ("s1".into(), SshSessionEntry::Active(())),
+    ])));
+    let (finished, finish_cleanup) = tokio::sync::oneshot::channel();
+    let peer = start_ssh_cleanup(&sessions, "s1", |()| async move {
+        finish_cleanup.await.unwrap();
+    })
+    .await
+    .unwrap();
+    drop(peer);
+
+    let mut explicit = start_ssh_cleanup(&sessions, "s1", |()| async {
+        panic!("an already finalizing session must keep its cleanup owner");
+    })
+    .await
+    .unwrap();
+    assert!(!*explicit.borrow());
+    finished.send(()).unwrap();
+    explicit.wait_for(|completed| *completed).await.unwrap();
+    assert!(sessions.lock().await.is_empty());
 }
 
 fn preferred_names<T: AsRef<str>>(items: &[T]) -> Vec<&str> {

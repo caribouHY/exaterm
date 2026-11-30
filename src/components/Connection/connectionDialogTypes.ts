@@ -8,6 +8,7 @@ import type {
   SshAuthMethod,
   TerminalMode,
   WorkspaceConnectionInfo,
+  WorkspaceSnapshot,
 } from "../../types";
 import type { SshConnectionProgressEvent } from "./connectionProtocolEvents";
 import type { SerialPortDetectionStatus } from "./serialPortDetection";
@@ -31,6 +32,7 @@ export interface ConnectionDialogProps {
   startupRequest?: import("../../types").StartupCliRequest | null;
   onStartupRequestHandled?: () => void;
   onClose: () => void;
+  onWorkspaceSnapshot: (snapshot: WorkspaceSnapshot) => void;
   onConnect: (
     type: ConnectionType,
     sessionId: string,

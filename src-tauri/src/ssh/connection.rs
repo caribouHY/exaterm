@@ -17,9 +17,9 @@ use crate::ssh::host_key::{HostKeyHandling, HostKeyVerifier, SshHostKeyHandler};
 use crate::ssh::host_key_prompt::{SshHostKeyPrompter, HOST_KEY_PROMPT_TIMEOUT};
 use crate::ssh::io::{
     run_ssh_operation_with_timeout, spawn_ssh_read_processor, SshClientHandler, SshReadDropState,
-    SshReadRequest, SshSession, SshState, SSH_AUTH_TIMEOUT_ERROR, SSH_CHANNEL_OPEN_TIMEOUT_ERROR,
-    SSH_CONNECT_TIMEOUT, SSH_CONNECT_TIMEOUT_ERROR, SSH_PTY_TIMEOUT_ERROR, SSH_READ_QUEUE_CAPACITY,
-    SSH_SHELL_TIMEOUT_ERROR,
+    SshReadRequest, SshSession, SshSessionEntry, SshState, SSH_AUTH_TIMEOUT_ERROR,
+    SSH_CHANNEL_OPEN_TIMEOUT_ERROR, SSH_CONNECT_TIMEOUT, SSH_CONNECT_TIMEOUT_ERROR,
+    SSH_PTY_TIMEOUT_ERROR, SSH_READ_QUEUE_CAPACITY, SSH_SHELL_TIMEOUT_ERROR,
 };
 use crate::ssh::jump::{connect_jump_profile, JumpAttemptContext, JumpConnectInputs};
 use crate::ssh::profiles::resolve_jump_profile;
@@ -216,22 +216,34 @@ async fn finish_connected_session(
     } = connected_target;
     let (mut channel_read_half, channel_write_half) = channel.split();
     tokio::spawn(async move { while channel_read_half.wait().await.is_some() {} });
-    register_connected_session(
-        runtime.state,
-        runtime.terminals,
-        &completion.session_id,
-        handle,
-        channel_write_half,
-        jump_handle,
-        options,
-    )
-    .await;
-    spawn_ssh_read_processor(
-        runtime.app,
-        &completion.session_id,
-        runtime.terminals.clone(),
-        completion.read_rx,
-    );
+    {
+        let mut sessions = runtime.state.sessions.lock().await;
+        runtime
+            .terminals
+            .register_session_with_profile(
+                completion.session_id.clone(),
+                TerminalProtocol::Ssh,
+                format!("{}:{}", options.host, options.port),
+                options.encoding.clone(),
+                options.profile_name.clone(),
+            )
+            .await;
+        let read_processor = spawn_ssh_read_processor(
+            runtime.app,
+            &completion.session_id,
+            runtime.terminals.clone(),
+            completion.read_rx,
+        );
+        sessions.insert(
+            completion.session_id.clone(),
+            SshSessionEntry::Active(SshSession {
+                handle,
+                channel: Arc::new(Mutex::new(channel_write_half)),
+                jump_handle,
+                read_processor,
+            }),
+        );
+    }
     let _ = runtime.app.emit("ssh://connected", &completion.session_id);
     completion.diagnostic.info("target: session ready");
     Ok(SshConnectResult {
@@ -460,34 +472,4 @@ async fn authenticate_target(
             Err(error)
         }
     }
-}
-
-async fn register_connected_session(
-    state: &SshState,
-    terminals: &TerminalControlState,
-    session_id: &str,
-    handle: TargetHandle,
-    channel_write_half: russh::ChannelWriteHalf<russh::client::Msg>,
-    jump_handle: Option<JumpHandle>,
-    options: &SshConnectOptions,
-) {
-    let session = SshSession {
-        handle,
-        channel: Arc::new(Mutex::new(channel_write_half)),
-        jump_handle,
-    };
-    state
-        .sessions
-        .lock()
-        .await
-        .insert(session_id.to_string(), Arc::new(Mutex::new(session)));
-    terminals
-        .register_session_with_profile(
-            session_id.to_string(),
-            TerminalProtocol::Ssh,
-            format!("{}:{}", options.host, options.port),
-            options.encoding.clone(),
-            options.profile_name.clone(),
-        )
-        .await;
 }

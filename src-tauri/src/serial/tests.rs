@@ -339,6 +339,51 @@ async fn disconnect_keeps_logger_until_workers_finish() {
 }
 
 #[tokio::test]
+async fn ending_a_stopped_serial_session_retries_its_late_log_flush() {
+    use crate::workspace::commands::finish_unregistered_session_cleanup;
+
+    let state = SerialState::new();
+    let terminals = TerminalControlState::new();
+    let dir = tempfile::tempdir().unwrap();
+    let logger = LoggerState::with_paths(dir.path().to_path_buf(), dir.path().join("index.json"));
+    let (sid, shutdown, _, finalized) = fixture(
+        &state,
+        &terminals,
+        Some(logger.clone()),
+        async { Ok(()) },
+        None,
+    )
+    .await;
+    shutdown.request();
+    shutdown.wait().await.unwrap();
+    assert!(!state.sessions.lock().await.contains_key(&sid));
+    assert_eq!(finalized.load(Ordering::SeqCst), 1);
+
+    let path = start_log_on_connection(&logger, sid.clone(), "serial".into(), "COM1".into())
+        .await
+        .unwrap();
+    let saved_path = dir.path().join("saved.log");
+    std::fs::rename(&path, &saved_path).unwrap();
+    assert!(logger.capture_notice(&sid, "last output\n").await.is_err());
+
+    let first =
+        finish_unregistered_session_cleanup(shutdown_session(&state.sessions, &sid), &logger, &sid)
+            .await;
+    assert!(first.is_err());
+    assert!(manual_log_session(&logger, &sid).await.is_some());
+
+    std::fs::rename(saved_path, &path).unwrap();
+    finish_unregistered_session_cleanup(shutdown_session(&state.sessions, &sid), &logger, &sid)
+        .await
+        .unwrap();
+    assert!(manual_log_session(&logger, &sid).await.is_none());
+    assert_eq!(finalized.load(Ordering::SeqCst), 1);
+    assert!(std::fs::read_to_string(path)
+        .unwrap()
+        .ends_with("last output\n"));
+}
+
+#[tokio::test]
 async fn abandoned_registration_still_runs_cleanup() {
     let state = SerialState::new();
     let terminals = TerminalControlState::new();

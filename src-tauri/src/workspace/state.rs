@@ -1,12 +1,23 @@
 use super::model::*;
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
+
+type SessionEndResult = Option<Result<(), String>>;
+
+enum UnregisteredSessionEnd {
+    Running(watch::Receiver<SessionEndResult>),
+    Retry,
+    Complete,
+}
 
 #[derive(Clone, Default)]
 pub struct WorkspaceState {
     model: Arc<Mutex<WorkspaceModel>>,
     closing: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pending_auto_close: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    unregistered_ends: Arc<std::sync::Mutex<HashMap<String, UnregisteredSessionEnd>>>,
 }
 
 impl WorkspaceState {
@@ -211,6 +222,44 @@ impl WorkspaceState {
         // state before taking this lock, so neither ordering can revive a tab.
         let mut model = self.model.lock().await;
         if self
+            .ensure_session_registration_open(&input.session_id)
+            .is_err()
+        {
+            return snapshot_for_locked(&model, input.window_id.as_deref().unwrap_or("main"));
+        }
+        self.register_session_tab_locked(&mut model, input, terminals)
+            .await
+    }
+
+    pub(super) async fn register_gui_session_tab(
+        &self,
+        input: WorkspaceTabRegisterInput,
+        terminals: &crate::terminal_control::TerminalControlState,
+    ) -> Result<WorkspaceSnapshot, String> {
+        let mut model = self.model.lock().await;
+        self.ensure_session_registration_open(&input.session_id)?;
+        if model
+            .tabs
+            .values()
+            .any(|tab| tab.session_id == input.session_id)
+        {
+            return Ok(snapshot_for_locked(
+                &model,
+                input.window_id.as_deref().unwrap_or("main"),
+            ));
+        }
+        Ok(self
+            .register_session_tab_locked(&mut model, input, terminals)
+            .await)
+    }
+
+    async fn register_session_tab_locked(
+        &self,
+        model: &mut WorkspaceModel,
+        input: WorkspaceTabRegisterInput,
+        terminals: &crate::terminal_control::TerminalControlState,
+    ) -> WorkspaceSnapshot {
+        if self
             .closing
             .lock()
             .unwrap()
@@ -221,7 +270,7 @@ impl WorkspaceState {
                 .get(input.tab_id.as_deref().unwrap_or(&input.session_id))
                 .map(|tab| tab.owner_window_id.as_str())
                 .unwrap_or(input.window_id.as_deref().unwrap_or("main"));
-            return snapshot_for_locked(&model, owner);
+            return snapshot_for_locked(model, owner);
         }
         let session = terminals.workspace_session_state(&input.session_id).await;
         if session.as_ref().is_some_and(|(_, auto_close)| *auto_close) {
@@ -229,14 +278,86 @@ impl WorkspaceState {
             terminals
                 .finish_auto_closed_session_logs(&input.session_id)
                 .await;
-            return snapshot_for_locked(&model, input.window_id.as_deref().unwrap_or("main"));
+            return snapshot_for_locked(model, input.window_id.as_deref().unwrap_or("main"));
         }
         let session = session.map(|(info, _)| info);
         let is_connected = session.as_ref().is_none_or(|session| {
             session.status == crate::terminal_control::TerminalStatus::Connected
         });
         let profile_id = session.and_then(|session| session.profile_id);
-        register_tab_locked(&mut model, input, is_connected, profile_id)
+        register_tab_locked(model, input, is_connected, profile_id)
+    }
+
+    pub(crate) fn ensure_session_registration_open(&self, session_id: &str) -> Result<(), String> {
+        if self
+            .unregistered_ends
+            .lock()
+            .unwrap()
+            .contains_key(session_id)
+        {
+            Err("The unregistered connection is being ended or has ended".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) async fn end_unregistered_session_with<F, Fut>(
+        &self,
+        window_id: String,
+        session_id: String,
+        end: F,
+    ) -> Result<WorkspaceSnapshot, String>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let mut completion = {
+            let model = self.model.lock().await;
+            if model.tabs.values().any(|tab| tab.session_id == session_id) {
+                return Ok(snapshot_for_locked(&model, &window_id));
+            }
+            let mut ends = self.unregistered_ends.lock().unwrap();
+            match ends.get(&session_id) {
+                Some(UnregisteredSessionEnd::Complete) => {
+                    return Ok(snapshot_for_locked(&model, &window_id));
+                }
+                Some(UnregisteredSessionEnd::Running(completion))
+                    if completion.has_changed().is_ok() =>
+                {
+                    completion.clone()
+                }
+                _ => {
+                    let (result_sender, completion) = watch::channel(None);
+                    ends.insert(
+                        session_id.clone(),
+                        UnregisteredSessionEnd::Running(completion.clone()),
+                    );
+                    let ends = self.unregistered_ends.clone();
+                    // Own the teardown independently of the calling webview. Keep the
+                    // reservation afterward because an earlier registration can arrive late.
+                    tokio::spawn(async move {
+                        let result = end().await;
+                        let state = if result.is_ok() {
+                            UnregisteredSessionEnd::Complete
+                        } else {
+                            UnregisteredSessionEnd::Retry
+                        };
+                        ends.lock().unwrap().insert(session_id, state);
+                        result_sender.send_replace(Some(result));
+                    });
+                    completion
+                }
+            }
+        };
+        let result = completion
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "Connection end task did not complete".to_string())?
+            .clone();
+        if let Some(result) = result {
+            result?;
+        }
+        Ok(self.snapshot_for_window(window_id).await)
     }
 
     pub async fn activate_tab(

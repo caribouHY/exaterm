@@ -353,7 +353,9 @@ async fn success_confirms_both_requests_without_duplicating_output() {
             .unwrap();
         }
         drop(tx);
-        crate::ssh::io::process_ssh_output(&terminals, "fixture", rx, |_, _| {}).await;
+        let (_stop, stop_requested) = tokio::sync::oneshot::channel();
+        crate::ssh::io::process_ssh_output(&terminals, "fixture", rx, stop_requested, |_, _| {})
+            .await;
         assert_eq!(
             terminals.read_output("fixture", 100).await.unwrap().output,
             "bannernoticebannernotice"

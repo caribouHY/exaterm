@@ -10,6 +10,7 @@ interface UseConnectionDialogShortcutsParams {
   onClose: () => void;
   onCloseCredentialPrompt: () => void;
   onCancelConnection: () => void;
+  onEndUnregistered: () => void;
   onConnect: () => void;
 }
 
@@ -21,6 +22,7 @@ export const useConnectionDialogShortcuts = ({
   onClose,
   onCloseCredentialPrompt,
   onCancelConnection,
+  onEndUnregistered,
   onConnect,
 }: UseConnectionDialogShortcutsParams) => {
   useEffect(() => {
@@ -37,6 +39,8 @@ export const useConnectionDialogShortcuts = ({
         onClose();
       } else if (attemptStatus === "preparing" || attemptStatus === "connecting") {
         onCancelConnection();
+      } else if (attemptStatus === "finalization_failed" || attemptStatus === "end_failed") {
+        onEndUnregistered();
       }
     };
 
@@ -73,6 +77,7 @@ export const useConnectionDialogShortcuts = ({
     onClose,
     onCloseCredentialPrompt,
     onCancelConnection,
+    onEndUnregistered,
     onConnect,
   ]);
 };

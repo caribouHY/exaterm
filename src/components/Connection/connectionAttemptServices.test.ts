@@ -3,7 +3,14 @@ import { createConnectionAttemptController } from "./connectionAttemptController
 import { createConnectionDependencies, type ConnectionInput } from "./connectionAttemptServices";
 import type { ConnectionDialogProps } from "./connectionDialogTypes";
 import type { ConnectionInvoke } from "./sshConnectionPreparation";
-import type { ConnectionHistoryRecordInput } from "../../types";
+import type { ConnectionHistoryRecordInput, WorkspaceSnapshot } from "../../types";
+
+const workspaceSnapshot: WorkspaceSnapshot = {
+  revision: 1,
+  window_id: "main",
+  window: { window_id: "main", label: "main", tab_order: [] },
+  tabs: [],
+};
 
 const { recordHistoryMock } = vi.hoisted(() => ({
   recordHistoryMock: vi.fn(async (_input: ConnectionHistoryRecordInput) => {}),
@@ -59,7 +66,7 @@ function setup() {
     if (command === "ssh_connect") return connection.promise;
     if (command === "logger_start_on_connection") return "test-log";
     if (command === "telnet_connect" || command === "serial_connect") return "session";
-    if (command.endsWith("_disconnect")) return;
+    if (command === "workspace_unregistered_session_end") return workspaceSnapshot;
     throw new Error(`Unexpected test command: ${command}`);
   });
   const onConnect = vi.fn<ConnectionDialogProps["onConnect"]>(async () => {});
@@ -91,6 +98,19 @@ const commandCalls = (h: ReturnType<typeof setup>, command: string) =>
 
 beforeEach(() => vi.clearAllMocks());
 describe("production connection services with the real controller", () => {
+  it("ends a failed registration through the workspace and returns its latest snapshot", async () => {
+    const h = setup();
+    h.onConnect.mockRejectedValueOnce(new Error("registration failed"));
+    const data = input();
+    data.tab = "telnet";
+    await h.controller.start(data.tab, data);
+    await expect(h.controller.endUnregistered()).resolves.toBe(workspaceSnapshot);
+    expect(commandCalls(h, "workspace_unregistered_session_end")).toEqual([
+      ["workspace_unregistered_session_end", { sessionId: "session" }],
+    ]);
+    expect(recordHistoryMock).not.toHaveBeenCalled();
+  });
+
   it("fixes repeated SSH credential submission without losing the successful terminal", async () => {
     const h = setup();
     const pending = h.controller.start("ssh", input());
