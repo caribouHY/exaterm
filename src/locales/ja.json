@@ -124,6 +124,8 @@
   "settings.saving": "保存中...",
   "settings.saved": "保存しました",
   "settings.unsaved_changes": "未保存の変更があります",
+  "settings.close_unsaved_description": "設定タブを閉じると、変更は失われます。",
+  "settings.close_without_saving": "保存せず閉じる",
   "settings.revert": "元に戻す",
   "settings.change": "変更",
   "settings.clear": "削除",

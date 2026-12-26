@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { createSettingsSaveController } from "./settingsSaveController";
@@ -20,7 +20,11 @@ import {
 } from "./settingsModel";
 import "./SettingsPanel.css";
 
-export default function SettingsPanel() {
+export interface SettingsPanelHandle {
+  getCloseStatus: () => "saving" | "unsaved" | "clean";
+}
+
+export default function SettingsPanel({ ref }: { ref?: Ref<SettingsPanelHandle> }) {
   const { t } = useTranslation();
   const [controller, setController] = useState(() =>
     createSettingsSaveController(invoke, () => emit("config://updated"))
@@ -38,6 +42,17 @@ export default function SettingsPanel() {
     hasUnsavedChanges,
   } = controller.getSnapshot();
   const secretEdits = controller.getSecretInputs();
+  useImperativeHandle(
+    ref,
+    () => ({
+      getCloseStatus: () => {
+        const snapshot = controller.getSnapshot();
+        if (snapshot.isSaving) return "saving";
+        return snapshot.hasUnsavedChanges ? "unsaved" : "clean";
+      },
+    }),
+    [controller]
+  );
   const error = errorKey ? t(errorKey) : "";
   const setConfig = (update: (previous: AppConfig) => AppConfig) => {
     controller.updateConfig(update);

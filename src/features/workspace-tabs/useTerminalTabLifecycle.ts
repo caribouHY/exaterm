@@ -1,11 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import type {
-  ConnectionType,
-  Encoding,
-  TerminalMode,
-  UtilityTabKind,
-  WorkspaceConnectionInfo,
-} from "../../types";
+import type { SettingsPanelHandle } from "../../components/Settings/SettingsPanel";
+import type { ConnectionType, Encoding, TerminalMode, WorkspaceConnectionInfo } from "../../types";
 import { isClosableDisconnectedTab } from "./tabStripModel";
 import { workspaceClient } from "./workspaceClient";
 import type { WindowTabsController } from "./useWindowTabs";
@@ -34,15 +29,19 @@ interface UseTerminalTabLifecycleOptions {
     | "closeUtilityTab"
   >;
   onTerminalRemoved: (tabId: string) => void;
+  getSettingsCloseStatus: SettingsPanelHandle["getCloseStatus"];
 }
 
 export function useTerminalTabLifecycle({
   tabs,
   onTerminalRemoved,
+  getSettingsCloseStatus,
 }: UseTerminalTabLifecycleOptions) {
   const closeOperationsRef = useRef(new Map<string, Promise<boolean>>());
   const batchCloseInProgress = useRef(false);
   const [isClosingDisconnectedTabs, setIsClosingDisconnectedTabs] = useState(false);
+  const settingsCloseRequest = useRef<{ onResult?: (closed: boolean) => void } | null>(null);
+  const [isConfirmingSettingsClose, setIsConfirmingSettingsClose] = useState(false);
 
   const registerTerminalTab = useCallback(
     async (input: ConnectedTerminalInput) => {
@@ -101,20 +100,59 @@ export function useTerminalTabLifecycle({
     [onTerminalRemoved, tabs]
   );
 
-  const closeTab = useCallback(
-    async (tabId: string) => {
+  const removeUtilityTab = useCallback(
+    (tabId: "settings" | "logs") => {
       const focusContext = tabs.captureRemovalFocus(tabId);
-      if (tabId === "settings" || tabId === "logs") {
-        tabs.closeUtilityTab(tabId as UtilityTabKind);
-        tabs.restoreFocusAfterRemoval(focusContext);
+      tabs.closeUtilityTab(tabId);
+      tabs.restoreFocusAfterRemoval(focusContext);
+    },
+    [tabs]
+  );
+
+  const resolveSettingsClose = useCallback(
+    (discard: boolean) => {
+      const request = settingsCloseRequest.current;
+      if (!request) return;
+      settingsCloseRequest.current = null;
+      setIsConfirmingSettingsClose(false);
+      const closed =
+        discard &&
+        tabs.getCurrentState().utilityTabs.includes("settings") &&
+        getSettingsCloseStatus() !== "saving";
+      if (closed) removeUtilityTab("settings");
+      request.onResult?.(closed);
+    },
+    [getSettingsCloseStatus, removeUtilityTab, tabs]
+  );
+
+  const closeTab = useCallback(
+    async (tabId: string, onSettingsCloseResult?: (closed: boolean) => void) => {
+      if (tabId === "settings") {
+        if (settingsCloseRequest.current) return;
+        if (!tabs.getCurrentState().utilityTabs.includes("settings")) return;
+        const status = getSettingsCloseStatus();
+        if (status === "saving") {
+          onSettingsCloseResult?.(false);
+        } else if (status === "unsaved") {
+          settingsCloseRequest.current = { onResult: onSettingsCloseResult };
+          setIsConfirmingSettingsClose(true);
+        } else {
+          removeUtilityTab("settings");
+          onSettingsCloseResult?.(true);
+        }
+        return;
+      }
+      if (tabId === "logs") {
+        removeUtilityTab(tabId);
         return;
       }
 
+      const focusContext = tabs.captureRemovalFocus(tabId);
       if (await disconnectTab(tabId)) {
         tabs.restoreFocusAfterRemoval(focusContext);
       }
     },
-    [disconnectTab, tabs]
+    [disconnectTab, getSettingsCloseStatus, removeUtilityTab, tabs]
   );
 
   const closeDisconnectedTabs = useCallback(async () => {
@@ -144,5 +182,12 @@ export function useTerminalTabLifecycle({
     }
   }, [closeTab, tabs]);
 
-  return { registerTerminalTab, closeTab, closeDisconnectedTabs, isClosingDisconnectedTabs };
+  return {
+    registerTerminalTab,
+    closeTab,
+    closeDisconnectedTabs,
+    isClosingDisconnectedTabs,
+    isConfirmingSettingsClose,
+    resolveSettingsClose,
+  };
 }

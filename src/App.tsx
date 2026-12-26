@@ -10,6 +10,7 @@ import {
 } from "react";
 import TitleBar from "./components/TitleBar/TitleBar";
 import TerminalTabs from "./components/Terminal/TerminalTabs";
+import type { SettingsPanelHandle } from "./components/Settings/SettingsPanel";
 import type { TerminalViewHandle } from "./components/Terminal/TerminalView";
 import TerminalEmptyState from "./components/Terminal/TerminalEmptyState";
 import StatusBar from "./components/StatusBar/StatusBar";
@@ -373,10 +374,17 @@ export default function App() {
     });
   }, []);
 
+  const settingsPanelRef = useRef<SettingsPanelHandle>(null);
+  const getSettingsCloseStatus = useCallback(
+    () => settingsPanelRef.current?.getCloseStatus() ?? "clean",
+    []
+  );
   const terminalTabLifecycle = useTerminalTabLifecycle({
     tabs: windowTabs,
     onTerminalRemoved: removeTerminalFromState,
+    getSettingsCloseStatus,
   });
+  const { isConfirmingSettingsClose, resolveSettingsClose } = terminalTabLifecycle;
   const workspaceTabMovement = useWorkspaceTabMovement({
     tabs: windowTabs,
   });
@@ -755,7 +763,7 @@ export default function App() {
       if (!action) return;
 
       e.preventDefault();
-      if (showConnection || connectionCovered) return;
+      if (showConnection || connectionCovered || isConfirmingSettingsClose) return;
       switch (action) {
         case "new_window":
           openWindow();
@@ -780,6 +788,7 @@ export default function App() {
   }, [
     appExit.requestExit,
     connectionCovered,
+    isConfirmingSettingsClose,
     openConnection,
     openUtilityTab,
     openWindow,
@@ -848,7 +857,7 @@ export default function App() {
   return (
     <div className="app">
       <TitleBar
-        inert={showConnection}
+        inert={showConnection || isConfirmingSettingsClose}
         activeView={activeView}
         showAiPanel={showAiPanel}
         shortcuts={shortcuts}
@@ -869,7 +878,7 @@ export default function App() {
       />
       <AppUpdateDialog controller={appUpdate} />
       <AppExitDialog controller={appExit} />
-      <div className="app__body" inert={showConnection}>
+      <div className="app__body" inert={showConnection || isConfirmingSettingsClose}>
         <div className="app__main">
           <div className="app__content">
             <div className="app__workspace">
@@ -977,7 +986,7 @@ export default function App() {
                   className={`app__utility-area ${activeView !== "settings" ? "app__hidden" : ""}`}
                 >
                   <Suspense fallback={<div aria-hidden="true" />}>
-                    <SettingsPanel />
+                    <SettingsPanel ref={settingsPanelRef} />
                   </Suspense>
                 </div>
               )}
@@ -1030,6 +1039,57 @@ export default function App() {
           />
         </div>
       </div>
+      {isConfirmingSettingsClose && (
+        <div
+          className="ui-overlay app__settings-close-overlay"
+          inert={
+            showConnection ||
+            connectionCovered ||
+            appExit.activeSessionCount !== null ||
+            appUpdate.state.phase !== "closed"
+          }
+        >
+          <ModalFrame
+            className="app__settings-close-dialog"
+            role="alertdialog"
+            ariaModal
+            ariaLabelledBy="settings-close-title"
+            ariaDescribedBy="settings-close-description"
+            focusTarget="#settings-close-cancel"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              resolveSettingsClose(false);
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle id="settings-close-title">{t("settings.unsaved_changes")}</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <ModalDescription id="settings-close-description">
+                {t("settings.close_unsaved_description")}
+              </ModalDescription>
+            </ModalBody>
+            <ModalFooter>
+              <button
+                id="settings-close-cancel"
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => resolveSettingsClose(false)}
+              >
+                {t("settings.cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => resolveSettingsClose(true)}
+              >
+                {t("settings.close_without_saving")}
+              </button>
+            </ModalFooter>
+          </ModalFrame>
+        </div>
+      )}
       {showConnection && (
         <div inert={connectionCovered}>
           <Suspense fallback={<div className="ui-overlay" aria-hidden="true" />}>

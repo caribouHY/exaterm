@@ -124,6 +124,8 @@
   "settings.saving": "Saving...",
   "settings.saved": "Saved",
   "settings.unsaved_changes": "Unsaved changes",
+  "settings.close_unsaved_description": "Closing the Settings tab will discard your changes.",
+  "settings.close_without_saving": "Close without saving",
   "settings.revert": "Revert",
   "settings.change": "Change",
   "settings.clear": "Clear",
