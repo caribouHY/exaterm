@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
-import { FileText, RefreshCw, Trash2 } from "lucide-react";
+import { FileText, FolderOpen, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { LogBulkDeleteResult, LogSession } from "../../types";
 import { EmptyState, FeedbackMessage } from "../Common";
@@ -18,6 +18,8 @@ export default function LogViewer() {
   const controllerRef = useRef<ReturnType<typeof createLogViewerLoadController> | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteStatus, setDeleteStatus] = useState("");
+  const [isOpeningLogDir, setIsOpeningLogDir] = useState(false);
+  const [openLogDirFailed, setOpenLogDirFailed] = useState(false);
 
   useEffect(() => {
     const controller = createLogViewerLoadController(
@@ -37,6 +39,18 @@ export default function LogViewer() {
 
   const presentation = getLogViewerPresentation(loadState, isDeleting);
   const { sessions } = presentation;
+
+  const handleOpenLogDir = async () => {
+    setIsOpeningLogDir(true);
+    setOpenLogDirFailed(false);
+    try {
+      await invoke("logger_open_log_dir");
+    } catch {
+      setOpenLogDirFailed(true);
+    } finally {
+      setIsOpeningLogDir(false);
+    }
+  };
 
   const handleBulkDelete = async () => {
     const controller = controllerRef.current;
@@ -99,11 +113,22 @@ export default function LogViewer() {
   return (
     <div className="log-viewer">
       <div className="log-viewer__header">
-        <div>
+        <div className="log-viewer__heading">
           <h2>{t("logs.title")}</h2>
-          {loadState.logDir.data !== null && (
-            <div className="log-viewer__subtitle">{loadState.logDir.data}</div>
-          )}
+          <div className="log-viewer__directory">
+            {loadState.logDir.data !== null && (
+              <div className="log-viewer__subtitle">{loadState.logDir.data}</div>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void handleOpenLogDir()}
+              disabled={!presentation.canOpenLogDir || isOpeningLogDir}
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              <span>{t("logs.open_folder")}</span>
+            </button>
+          </div>
           {loadState.logDir.phase === "loading" && (
             <div className="log-viewer__subtitle" role="status">
               {t("logs.directory_loading")}
@@ -141,6 +166,13 @@ export default function LogViewer() {
         <div role="alert">
           <FeedbackMessage tone="error" className="log-viewer__status">
             {t(presentation.logDirErrorKey)}
+          </FeedbackMessage>
+        </div>
+      )}
+      {openLogDirFailed && (
+        <div role="alert">
+          <FeedbackMessage tone="error" className="log-viewer__status">
+            {t("logs.open_folder_failed")}
           </FeedbackMessage>
         </div>
       )}

@@ -318,6 +318,7 @@
   "logs.directory_reload_failed": "Failed to load the log folder location. Showing the previously loaded location.",
   "logs.no_logs": "No logs available",
   "logs.open_folder": "Open Log Folder",
+  "logs.open_folder_failed": "Could not open the log folder.",
   "logs.mode": "Mode",
   "logs.mode_auto": "Auto",
   "logs.mode_manual": "Manual",

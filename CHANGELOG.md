@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Open the default log folder from the Session Logs view.
+
 ### Changed
 
 - SSH no longer offers Diffie-Hellman groups 15–18 by default. These groups remain available in custom SSH algorithm settings.
