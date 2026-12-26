@@ -46,13 +46,13 @@ export default function StatusBar({
   return (
     <div className="statusbar">
       <div className="statusbar__left">
-        {showConnectionStatus && (
+        {showConnectionStatus && activeTab && (
           <div className="statusbar__item statusbar__connection-status">
             <span
-              className={`statusbar__dot ${activeTab?.isConnected ? "statusbar__dot--connected" : "statusbar__dot--disconnected"}`}
+              className={`statusbar__dot ${activeTab.isConnected ? "statusbar__dot--connected" : "statusbar__dot--disconnected"}`}
             />
             <span>
-              {activeTab?.isConnected ? t("statusbar.connected") : t("statusbar.disconnected")}
+              {activeTab.isConnected ? t("statusbar.connected") : t("statusbar.disconnected")}
             </span>
           </div>
         )}
