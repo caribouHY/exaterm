@@ -1075,14 +1075,18 @@ export default function App() {
                 id="settings-close-cancel"
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => resolveSettingsClose(false)}
+                onClick={() => {
+                  resolveSettingsClose(false);
+                }}
               >
                 {t("settings.cancel")}
               </button>
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={() => resolveSettingsClose(true)}
+                onClick={() => {
+                  resolveSettingsClose(true);
+                }}
               >
                 {t("settings.close_without_saving")}
               </button>
