@@ -78,6 +78,14 @@
   max-width: calc(100vw - 40px);
 }
 
+.app__settings-close-overlay {
+  z-index: var(--stack-connection-overlay);
+}
+
+.app__settings-close-dialog {
+  width: min(380px, calc(100vw - 32px));
+}
+
 .app-credential-overlay {
   z-index: var(--stack-credential-overlay);
 }

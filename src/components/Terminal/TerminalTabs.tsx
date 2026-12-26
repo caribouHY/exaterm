@@ -23,7 +23,7 @@ interface TerminalTabsProps {
   closingTabIds: string[];
   isClosingDisconnectedTabs: boolean;
   onSelectTab: (id: string) => void;
-  onCloseTab: (id: string) => Promise<void>;
+  onCloseTab: (id: string, onSettingsCloseResult?: (closed: boolean) => void) => Promise<void>;
   onCloseDisconnectedTabs: () => Promise<void>;
   onMoveTabToNewWindow: (id: string) => Promise<void>;
   onOpenSameDestination: (tab: TabInfo) => void;
@@ -148,7 +148,21 @@ export default function TerminalTabs({
     (target ? tabRefs.current.get(target.id) : addTabRef.current)?.focus();
   };
 
-  const closeTab = (tabId: string, restoreFocus: boolean) => {
+  const closeTab = (tabId: string, restoreFocus: boolean, trigger?: HTMLElement) => {
+    if (tabId === "settings") {
+      const returnTarget = trigger ?? tabRefs.current.get(tabId);
+      void onCloseTab(tabId, (closed) => {
+        requestAnimationFrame(() => {
+          if (document.querySelector(".ui-overlay")) return;
+          if (closed) {
+            focusAfterTabRemoval(tabId, () => false);
+          } else if (returnTarget?.isConnected) {
+            returnTarget.focus();
+          }
+        });
+      });
+      return;
+    }
     if (restoreFocus) focusAfterTabRemoval(tabId, () => false);
     void onCloseTab(tabId);
   };
@@ -405,7 +419,7 @@ export default function TerminalTabs({
                 ensureControlVisible(e.currentTarget);
               }}
               onClick={(e) => {
-                closeTab(tab.id, e.detail === 0);
+                closeTab(tab.id, e.detail === 0, e.currentTarget);
               }}
             >
               <X size={12} aria-hidden="true" />
