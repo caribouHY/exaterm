@@ -34,6 +34,7 @@ export function getLogViewerPresentation(state: LogViewerLoadState, isDeleting: 
           ? "logs.directory_load_failed"
           : "logs.directory_reload_failed",
     refreshDisabled: isLoading || isDeleting,
+    canOpenLogDir: state.logDir.data !== null,
     deleteDisabled: isDeleting || state.sessions.phase !== "success" || sessions.length === 0,
     refreshLabelKey:
       state.sessions.phase === "error" || state.logDir.phase === "error"

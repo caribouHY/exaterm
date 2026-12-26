@@ -52,7 +52,12 @@ describe("log viewer loading", () => {
     expect(view()).toMatchObject({ showEmpty: false, refreshDisabled: true, deleteDisabled: true });
     pending.resolve([]);
     await loading;
-    expect(view()).toMatchObject({ showEmpty: true, showTable: false, sessionsErrorKey: null });
+    expect(view()).toMatchObject({
+      showEmpty: true,
+      showTable: false,
+      sessionsErrorKey: null,
+      canOpenLogDir: true,
+    });
   });
 
   it("shows an initial invoke failure rather than no logs", async () => {
@@ -113,6 +118,7 @@ describe("log viewer loading", () => {
       showTable: true,
       deleteDisabled: false,
       logDirErrorKey: "logs.directory_load_failed",
+      canOpenLogDir: false,
     });
     expect(controller.getState().logDir).toEqual({ phase: "error", data: null });
     await controller.load();
@@ -142,13 +148,14 @@ describe("log viewer loading", () => {
   });
 
   it("publishes the folder while history is pending", async () => {
-    const { source, controller } = setup();
+    const { source, controller, view } = setup();
     const pending = deferred<LogSession[]>();
     source.getSessions.mockReturnValueOnce(pending.promise);
     const loading = controller.load();
     await Promise.resolve();
     expect(controller.getState().logDir.phase).toBe("success");
     expect(controller.getState().sessions.phase).toBe("loading");
+    expect(view().canOpenLogDir).toBe(true);
     pending.resolve(sessions);
     await loading;
   });

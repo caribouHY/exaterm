@@ -273,6 +273,7 @@ pub fn run() {
             logger::logger_get_sessions,
             logger::logger_bulk_delete_sessions,
             logger::logger_get_log_dir,
+            logger::logger_open_log_dir,
             // Connection history
             connection_history::connection_history_list,
             connection_history::connection_history_record,

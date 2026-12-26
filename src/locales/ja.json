@@ -318,6 +318,7 @@
   "logs.directory_reload_failed": "ログ保存先を取得できませんでした。前回取得した保存先を表示しています。",
   "logs.no_logs": "ログがありません",
   "logs.open_folder": "ログフォルダを開く",
+  "logs.open_folder_failed": "ログフォルダを開けませんでした。",
   "logs.mode": "モード",
   "logs.mode_auto": "自動",
   "logs.mode_manual": "手動",

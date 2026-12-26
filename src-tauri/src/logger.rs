@@ -899,6 +899,16 @@ pub fn logger_get_log_dir(state: tauri::State<'_, LoggerState>) -> String {
     state.log_dir.to_string_lossy().to_string()
 }
 
+#[tauri::command]
+pub fn logger_open_log_dir(state: tauri::State<'_, LoggerState>) -> Result<(), String> {
+    if !state.log_dir.is_dir() {
+        return Err("Log directory is unavailable".into());
+    }
+
+    tauri_plugin_opener::open_path(&state.log_dir, None::<&str>)
+        .map_err(|_| "Failed to open log directory".into())
+}
+
 #[cfg(test)]
 mod tests;
 
