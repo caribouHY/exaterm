@@ -57,7 +57,7 @@ export default function TitleBar({
   onCheckForUpdates,
   onExit,
 }: TitleBarProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const appWindow = getCurrentWindow();
   const [openMenu, setOpenMenu] = useState<TitleBarMenuKey | null>(null);
   const [helpDialog, setHelpDialog] = useState<HelpDialogKind | null>(null);
@@ -138,7 +138,11 @@ export default function TitleBar({
       checkUpdates: onCheckForUpdates,
       openDocumentation: () => {
         helpTriggerRef.current?.focus();
-        void openUrl("https://github.com/caribouHY/exaterm").catch(() => {
+        const url =
+          i18n.resolvedLanguage === "ja"
+            ? "https://caribouhy.github.io/exaterm/"
+            : "https://caribouhy.github.io/exaterm/en.html";
+        void openUrl(url).catch(() => {
           setHelpDialog("documentation_error");
         });
       },
