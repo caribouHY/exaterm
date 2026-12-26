@@ -37,7 +37,8 @@
 }
 
 .statusbar-palette__input::placeholder {
-  color: var(--color-text-muted);
+  color: var(--color-text-input-placeholder);
+  opacity: 1;
 }
 
 .statusbar-palette__list {

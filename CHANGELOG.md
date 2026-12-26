@@ -14,6 +14,7 @@
 - Improve the readability of connection status text, the Connect shortcut, and connection form guidance.
 - Show connection field errors after editing or trying to connect, and announce the selected connection type to screen readers.
 - Make example placeholders easier to distinguish from entered SSH and Telnet connection details.
+- Improve text contrast for status bar search placeholders, settings section headings, and connection form errors.
 
 ## v0.10.3
 
