@@ -27,6 +27,18 @@ export function ShortcutsSettings({ config, onChange }: ShortcutsSettingsProps) 
   };
 
   const updateShortcut = (action: ShortcutAction, binding: ShortcutConfig[ShortcutAction]) => {
+    const conflict = binding ? findShortcutConflict(config, action, binding) : null;
+    if (conflict) {
+      const conflictDefinition = SHORTCUT_ACTIONS.find(({ id }) => id === conflict);
+      setErrors((previous) => ({
+        ...previous,
+        [action]: t("settings.shortcuts.conflict", {
+          action: conflictDefinition ? t(conflictDefinition.labelKey) : conflict,
+        }),
+      }));
+      return;
+    }
+
     onChange({ ...config, [action]: binding });
     clearError(action);
     setRecordingAction(null);
@@ -105,19 +117,6 @@ export function ShortcutsSettings({ config, onChange }: ShortcutsSettingsProps) 
                     return;
                   }
 
-                  const conflict = findShortcutConflict(config, id, result.binding);
-                  if (conflict) {
-                    const conflictDefinition = SHORTCUT_ACTIONS.find(
-                      ({ id: action }) => action === conflict
-                    );
-                    setErrors((previous) => ({
-                      ...previous,
-                      [id]: t("settings.shortcuts.conflict", {
-                        action: conflictDefinition ? t(conflictDefinition.labelKey) : conflict,
-                      }),
-                    }));
-                    return;
-                  }
                   updateShortcut(id, result.binding);
                 }}
               >

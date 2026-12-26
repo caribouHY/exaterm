@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Prevent resetting an individual shortcut to its default when another action already uses that key combination.
 - Hide the connection status indicator when no terminal tab is active.
 - Show a status bar message when pausing or resuming manual logging fails.
 - Updated SSH and JSON dependencies with security fixes, including rejecting SSH host key changes during rekeying.
