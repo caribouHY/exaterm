@@ -21,6 +21,8 @@
   --color-text-primary: var(--primitive-color-neutral-200);
   --color-text-secondary: var(--primitive-color-neutral-400);
   --color-text-muted: var(--primitive-color-neutral-500);
+  --color-text-input-emphasis: var(--primitive-color-neutral-100);
+  --color-text-input-placeholder: var(--primitive-color-neutral-350);
   --color-text-inverse: var(--primitive-color-neutral-950);
   --color-text-link: var(--primitive-color-blue-500);
   --color-text-on-accent: var(--primitive-color-white);

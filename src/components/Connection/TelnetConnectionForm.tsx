@@ -55,7 +55,7 @@ export function TelnetConnectionForm({
             onBlur={() => {
               formActions.onFieldBlur("host");
             }}
-            placeholder="192.168.1.1"
+            placeholder={t("connection.host_placeholder")}
             required
             aria-invalid={Boolean(errors.host)}
             aria-describedby={errors.host ? "connection-telnet-host-error" : undefined}

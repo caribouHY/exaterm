@@ -98,7 +98,7 @@ export function SshConnectionForm({
             onBlur={() => {
               formActions.onFieldBlur("host");
             }}
-            placeholder="192.168.1.1"
+            placeholder={t("connection.host_placeholder")}
             required
             aria-invalid={Boolean(errors.host)}
             aria-describedby={errors.host ? "connection-ssh-host-error" : undefined}
@@ -144,7 +144,7 @@ export function SshConnectionForm({
           onBlur={() => {
             formActions.onFieldBlur("username");
           }}
-          placeholder="admin"
+          placeholder={t("connection.username_placeholder")}
           required
           aria-invalid={Boolean(errors.username)}
           aria-describedby={errors.username ? "connection-ssh-username-error" : undefined}

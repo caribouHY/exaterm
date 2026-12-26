@@ -165,8 +165,13 @@
   color: var(--color-status-error);
 }
 
+.connection-dialog .connection-dialog__destination-input {
+  color: var(--color-text-input-emphasis);
+}
+
 .connection-dialog .connection-dialog__destination-input::placeholder {
-  color: var(--primitive-color-neutral-300);
+  color: var(--color-text-input-placeholder);
+  opacity: 1;
 }
 
 .connection-dialog__field-error {
