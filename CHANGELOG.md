@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The Help menu opens the official site on GitHub Pages in Japanese when ExaTerm is displayed in Japanese and in English otherwise.
 - SSH no longer offers Diffie-Hellman groups 15–18 by default. These groups remain available in custom SSH algorithm settings.
 
 ### Fixed
