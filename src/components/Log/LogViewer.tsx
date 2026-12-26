@@ -122,7 +122,7 @@ export default function LogViewer() {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={handleOpenLogDir}
+              onClick={() => void handleOpenLogDir()}
               disabled={!presentation.canOpenLogDir || isOpeningLogDir}
             >
               <FolderOpen size={14} aria-hidden="true" />
