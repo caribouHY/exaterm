@@ -281,6 +281,8 @@
   "statusbar.log_busy": "処理中...",
   "statusbar.log_start_failed": "ログ開始に失敗",
   "statusbar.log_stop_failed": "ログ停止に失敗",
+  "statusbar.log_pause_failed": "ログの一時停止に失敗",
+  "statusbar.log_resume_failed": "ログの再開に失敗",
   "statusbar.log_manual_title": "ログを開始",
   "statusbar.log_menu_title": "ログ操作",
   "statusbar.log_start_manual": "ログを開始",
