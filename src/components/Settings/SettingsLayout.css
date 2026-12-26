@@ -45,7 +45,7 @@
 .settings-section__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-accent-primary);
+  color: var(--color-text-accent);
   text-transform: uppercase;
   letter-spacing: 0.8px;
   margin-bottom: 14px;
