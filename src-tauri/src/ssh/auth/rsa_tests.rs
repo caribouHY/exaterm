@@ -231,12 +231,10 @@ impl server::Handler for TestServer {
 }
 
 fn server_config(accepted: &str) -> Arc<server::Config> {
-    let mut config = server::Config {
-        keys: vec![host_key()],
-        methods: MethodSet::from(&[MethodKind::PublicKey][..]),
-        auth_rejection_time: Duration::ZERO,
-        ..server::Config::default()
-    };
+    let mut config = server::Config::default();
+    config.keys = vec![host_key()];
+    config.methods = MethodSet::from(&[MethodKind::PublicKey][..]);
+    config.auth_rejection_time = Duration::ZERO;
     config.preferred.key = Cow::Owned(vec![Algorithm::Ed25519, accepted.parse().unwrap()]);
     config.preferred.cipher = Cow::Borrowed(&[russh::cipher::NONE]);
     config.preferred.mac = Cow::Borrowed(&[russh::mac::NONE]);

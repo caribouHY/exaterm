@@ -54,11 +54,10 @@ fn host_key() -> PrivateKey {
 }
 
 fn server_config() -> Arc<server::Config> {
-    Arc::new(server::Config {
-        keys: vec![host_key()],
-        auth_rejection_time: Duration::ZERO,
-        ..Default::default()
-    })
+    let mut config = server::Config::default();
+    config.keys = vec![host_key()];
+    config.auth_rejection_time = Duration::ZERO;
+    Arc::new(config)
 }
 
 impl TestServer {

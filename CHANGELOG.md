@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- SSH no longer offers Diffie-Hellman groups 15–18 by default. These groups remain available in custom SSH algorithm settings.
+
 ### Fixed
 
+- Updated SSH and JSON dependencies with security fixes, including rejecting SSH host key changes during rekeying.
 - Allow ending a connection after tab registration fails and return to the previous view after the session and its log are closed.
 - Keep the current SSH or Telnet profile selected when another profile finishes saving.
 - Improve the readability of connection status text, the Connect shortcut, and connection form guidance.

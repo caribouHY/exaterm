@@ -21,9 +21,22 @@ tauri-plugin-dialog = "2.8.4"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-single-instance = "2.5.5"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 tokio = { version = "1", features = ["full"] }
-russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa", "des", "flate2"] }
+russh = { version = "=0.67.1", default-features = false, features = [
+  "ring",
+  "flate2",
+  "cipher-3des",
+  "cipher-aes-ctr",
+  "cipher-aes-gcm",
+  "hash-sha1",
+  "kex-dh",
+  "kex-ecdh",
+  "kex-mlkem",
+  "key-ecdsa",
+  "key-encryption",
+  "key-rsa",
+] }
 async-trait = "0.1.92"
 reqwest = { version = "0.12", features = ["json", "stream"] }
 rmcp = { version = "1.6.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
