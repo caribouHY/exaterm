@@ -189,12 +189,21 @@ export default function App() {
     () => new Set()
   );
   const [logStatusMessage, setLogStatusMessage] = useState("");
+  const logStatusTimer = useRef<number | undefined>(undefined);
   const showTemporaryLogStatus = useCallback((message: string) => {
+    window.clearTimeout(logStatusTimer.current);
     setLogStatusMessage(message);
-    window.setTimeout(() => {
+    logStatusTimer.current = window.setTimeout(() => {
+      logStatusTimer.current = undefined;
       setLogStatusMessage("");
     }, 3000);
   }, []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(logStatusTimer.current);
+    },
+    []
+  );
   const [openStatusBarMenu, setOpenStatusBarMenu] = useState<StatusBarMenuKind | null>(null);
   const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
   const [aiSelectedProvider, setAiSelectedProvider] = useState("");
@@ -629,10 +638,13 @@ export default function App() {
               "Failed to update manual log pause state:",
               manualLogOperationCause(error)
             );
+            showTemporaryLogStatus(
+              paused ? "statusbar.log_pause_failed" : "statusbar.log_resume_failed"
+            );
           }
         });
     },
-    [activeTab, manualLogController]
+    [activeTab, manualLogController, showTemporaryLogStatus]
   );
 
   const handleTerminalLogShortcut = useCallback(

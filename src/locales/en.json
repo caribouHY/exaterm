@@ -281,6 +281,8 @@
   "statusbar.log_busy": "Working...",
   "statusbar.log_start_failed": "Failed to start log",
   "statusbar.log_stop_failed": "Failed to stop log",
+  "statusbar.log_pause_failed": "Failed to pause log",
+  "statusbar.log_resume_failed": "Failed to resume log",
   "statusbar.log_manual_title": "Start log",
   "statusbar.log_menu_title": "Log actions",
   "statusbar.log_start_manual": "Start log",

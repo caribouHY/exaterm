@@ -9,6 +9,7 @@
 ### Fixed
 
 - Hide the connection status indicator when no terminal tab is active.
+- Show a status bar message when pausing or resuming manual logging fails.
 - Updated SSH and JSON dependencies with security fixes, including rejecting SSH host key changes during rekeying.
 - Allow ending a connection after tab registration fails and return to the previous view after the session and its log are closed.
 - Keep the current SSH or Telnet profile selected when another profile finishes saving.
