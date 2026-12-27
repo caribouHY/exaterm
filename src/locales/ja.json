@@ -397,7 +397,6 @@
   "logs.started_at": "開始時刻",
   "logs.file": "ファイル",
   "logs.copy_path": "パスをコピー",
-  "logs.path_copied": "ログファイルのパスをコピーしました。",
   "logs.copy_path_failed": "ログファイルのパスをコピーできませんでした。",
   "updates.title": "ExaTerm の更新",
   "updates.checking": "更新を確認しています...",
