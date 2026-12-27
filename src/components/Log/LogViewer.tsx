@@ -65,7 +65,9 @@ export default function LogViewer() {
     menu.style.left = `${clamp(contextMenu.x, window.innerWidth, width)}px`;
     menu.style.top = `${clamp(contextMenu.y, window.innerHeight, height)}px`;
 
-    const closeMenu = () => setContextMenu(null);
+    const closeMenu = () => {
+      setContextMenu(null);
+    };
     const handlePointerDown = (event: PointerEvent) => {
       if (!menu.contains(event.target as Node)) closeMenu();
     };
