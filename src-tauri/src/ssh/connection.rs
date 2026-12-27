@@ -1,9 +1,9 @@
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use russh::Disconnect;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::config::config_load;
@@ -16,10 +16,9 @@ use crate::ssh::diagnostics::{map_connect_error, SshDiagnostic};
 use crate::ssh::host_key::{HostKeyHandling, HostKeyVerifier, SshHostKeyHandler};
 use crate::ssh::host_key_prompt::{SshHostKeyPrompter, HOST_KEY_PROMPT_TIMEOUT};
 use crate::ssh::io::{
-    run_ssh_operation_with_timeout, spawn_ssh_read_processor, SshClientHandler, SshReadDropState,
-    SshReadRequest, SshSession, SshSessionEntry, SshState, SSH_AUTH_TIMEOUT_ERROR,
-    SSH_CHANNEL_OPEN_TIMEOUT_ERROR, SSH_CONNECT_TIMEOUT, SSH_CONNECT_TIMEOUT_ERROR,
-    SSH_PTY_TIMEOUT_ERROR, SSH_READ_QUEUE_CAPACITY, SSH_SHELL_TIMEOUT_ERROR,
+    run_ssh_operation_with_timeout, spawn_ssh_read_processor, SshClientHandler, SshSession,
+    SshSessionEntry, SshState, SSH_AUTH_TIMEOUT_ERROR, SSH_CHANNEL_OPEN_TIMEOUT_ERROR,
+    SSH_CONNECT_TIMEOUT, SSH_CONNECT_TIMEOUT_ERROR, SSH_PTY_TIMEOUT_ERROR, SSH_SHELL_TIMEOUT_ERROR,
 };
 use crate::ssh::jump::{connect_jump_profile, JumpAttemptContext, JumpConnectInputs};
 use crate::ssh::profiles::resolve_jump_profile;
@@ -42,13 +41,11 @@ struct ConnectPreparation {
     config: Arc<russh::client::Config>,
     host_verifier: HostKeyVerifier,
     handler: SshClientHandler,
-    read_rx: mpsc::Receiver<SshReadRequest>,
 }
 
 struct ConnectCompletion {
     session_id: String,
     diagnostic: SshDiagnostic,
-    read_rx: mpsc::Receiver<SshReadRequest>,
 }
 
 pub(crate) struct SshConnectRuntime<'a> {
@@ -70,6 +67,7 @@ struct ConnectedTarget {
     handle: TargetHandle,
     jump_handle: Option<JumpHandle>,
     channel: TargetSessionChannel,
+    startup: super::shell::StartupOutput,
 }
 
 struct TargetConnectInputs {
@@ -133,7 +131,6 @@ pub(crate) async fn connect(
         config,
         host_verifier,
         handler,
-        read_rx,
     } = prepared;
     let target_inputs = TargetConnectInputs {
         config,
@@ -167,7 +164,7 @@ pub(crate) async fn connect(
         cleanup_failed_connection(None, &handle, jump_handle.as_ref()).await;
         return Err(error);
     }
-    let channel = start_session(
+    let (channel, startup) = start_session(
         &handle,
         jump_handle.as_ref(),
         options.cols,
@@ -192,12 +189,12 @@ pub(crate) async fn connect(
     let completion = ConnectCompletion {
         session_id,
         diagnostic,
-        read_rx,
     };
     let connected_target = ConnectedTarget {
         handle,
         jump_handle,
         channel,
+        startup,
     };
 
     finish_connected_session(&runtime, completion, connected_target, &options).await
@@ -213,9 +210,9 @@ async fn finish_connected_session(
         handle,
         jump_handle,
         channel,
+        startup,
     } = connected_target;
-    let (mut channel_read_half, channel_write_half) = channel.split();
-    tokio::spawn(async move { while channel_read_half.wait().await.is_some() {} });
+    let (channel_read_half, channel_write_half) = channel.split();
     {
         let mut sessions = runtime.state.sessions.lock().await;
         runtime
@@ -228,12 +225,8 @@ async fn finish_connected_session(
                 options.profile_name.clone(),
             )
             .await;
-        let read_processor = spawn_ssh_read_processor(
-            runtime.app,
-            &completion.session_id,
-            runtime.terminals.clone(),
-            completion.read_rx,
-        );
+        let read_processor =
+            spawn_ssh_read_processor(runtime, &completion.session_id, channel_read_half, startup);
         sessions.insert(
             completion.session_id.clone(),
             SshSessionEntry::Active(SshSession {
@@ -296,19 +289,10 @@ fn prepare_connect(
     let jump_profile = resolve_jump_profile(&app_config, options.jump_profile_id.as_deref(), None)?;
     let config = Arc::new(build_client_config(&app_config.ssh)?);
     let host_verifier = HostKeyVerifier::new(options.host.clone(), options.port);
-    let (read_tx, read_rx) = mpsc::channel::<SshReadRequest>(SSH_READ_QUEUE_CAPACITY);
     let handler = SshClientHandler {
-        app: runtime.app.clone(),
-        session_id: session_id.clone(),
-        sessions: runtime.state.sessions.clone(),
         host_verifier: host_verifier.clone(),
         host_key_prompter,
         diagnostic: diagnostic.clone(),
-        terminals: runtime.terminals.clone(),
-        workspace: runtime.workspace.clone(),
-        logger: runtime.logger.cloned(),
-        read_tx,
-        read_drop_state: Arc::new(StdMutex::new(SshReadDropState::default())),
     };
     Ok(ConnectPreparation {
         session_id,
@@ -318,7 +302,6 @@ fn prepare_connect(
         config,
         host_verifier,
         handler,
-        read_rx,
     })
 }
 

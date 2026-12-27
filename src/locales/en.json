@@ -461,6 +461,7 @@
   "backend_errors.ssh_jump_profile_username_missing": "The SSH jump profile does not have a username configured.",
   "backend_errors.ssh_jump_profile_key_missing": "The SSH jump profile does not have a private key file configured.",
   "backend_errors.ssh_private_key_required": "Specify a private key file.",
+  "backend_errors.ssh_startup_output_limit": "SSH connection stopped because startup output exceeded the buffer limit.",
   "backend_errors.ssh_pty_request_failed": "PTY request failed.",
   "backend_errors.ssh_shell_request_failed": "Shell request failed.",
   "backend_errors.ssh_channel_open_failed": "Failed to open the SSH channel: {{detail}}",

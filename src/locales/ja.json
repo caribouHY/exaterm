@@ -461,6 +461,7 @@
   "backend_errors.ssh_jump_profile_username_missing": "SSH踏み台プロファイルにユーザー名が設定されていません。",
   "backend_errors.ssh_jump_profile_key_missing": "SSH踏み台プロファイルに秘密鍵ファイルが設定されていません。",
   "backend_errors.ssh_private_key_required": "秘密鍵ファイルを指定してください。",
+  "backend_errors.ssh_startup_output_limit": "接続確立前の受信データが上限を超えたため、SSH接続を中止しました。",
   "backend_errors.ssh_pty_request_failed": "PTYリクエストに失敗しました。",
   "backend_errors.ssh_shell_request_failed": "シェルリクエストに失敗しました。",
   "backend_errors.ssh_channel_open_failed": "SSHチャネルオープンエラー: {{detail}}",

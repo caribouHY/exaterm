@@ -224,9 +224,10 @@ async fn keepalive_fixture(jump: bool, enabled: bool) -> (Fixture, ObservedTrans
 async fn keepalive_preserves_idle_direct_and_jump_sessions_without_terminal_data() {
     for jump in [false, true] {
         let (fixture, mut transport) = keepalive_fixture(jump, true).await;
-        let channel = start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
-            .await
-            .unwrap();
+        let (channel, _) =
+            start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+                .await
+                .unwrap();
         while transport.packets.try_recv().is_ok() {}
         let mut writes = 0;
         // Observe longer than the three-second silent-peer deadline, regardless of packet batching.
@@ -262,9 +263,10 @@ async fn keepalive_preserves_idle_direct_and_jump_sessions_without_terminal_data
 async fn disabled_keepalive_does_not_probe_idle_connections() {
     for jump in [false, true] {
         let (fixture, mut transport) = keepalive_fixture(jump, false).await;
-        let channel = start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
-            .await
-            .unwrap();
+        let (channel, _) =
+            start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+                .await
+                .unwrap();
         while transport.packets.try_recv().is_ok() {}
         assert!(
             tokio::time::timeout(Duration::from_secs(4), transport.packets.recv())
@@ -281,9 +283,10 @@ async fn disabled_keepalive_does_not_probe_idle_connections() {
 async fn keepalive_detects_lost_replies_on_direct_and_jump_connections() {
     for jump in [false, true] {
         let (fixture, transport) = keepalive_fixture(jump, true).await;
-        let channel = start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
-            .await
-            .unwrap();
+        let (mut channel, _) =
+            start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+                .await
+                .unwrap();
         transport.discard_replies.store(true, Ordering::SeqCst);
         tokio::time::timeout(Duration::from_secs(8), async {
             while !fixture.handle.is_closed() {
@@ -292,6 +295,11 @@ async fn keepalive_detects_lost_replies_on_direct_and_jump_connections() {
         })
         .await
         .expect("missing replies must close the target transport");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !matches!(channel.wait().await, None | Some(ChannelMsg::Close)) {}
+        })
+        .await
+        .expect("the session reader must observe transport loss");
         cleanup_failed_connection(Some(&channel), &fixture.handle, fixture.jump.as_ref()).await;
         assert_released(&fixture).await;
     }
