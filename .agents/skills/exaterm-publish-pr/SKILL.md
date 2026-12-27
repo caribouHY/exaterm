@@ -10,17 +10,16 @@ Use this repository procedure instead of the user-level publication Skill. Publi
 ## Prepare and Review
 
 - Read `AGENTS.md` and the `Branches and Commits` and `Pull Request Checks` sections of `docs/development/DEVELOPMENT_GUIDE.md`.
-- Inspect the branch, working-tree diff, staged diff, and current `origin/dev`. Preserve unrelated user changes and keep an existing working branch unless instructed otherwise. When starting on `dev`, create `codex/<short-description>` from the latest `dev`; never commit directly to `dev`.
+- Inspect the branch, working-tree diff, staged diff, and current `origin/dev`. Preserve unrelated changes and keep an existing working branch unless instructed otherwise. When starting on `dev`, create a descriptively named branch from the latest `dev`.
 - Review the intended diff for regressions, privacy, session ownership, missing tests, and documentation. Fix findings within scope before publication.
-- Apply the changelog completion rule in `AGENTS.md`, including its target-release-heading exception for release preparation; report the decision for the final publication diff.
 
 ## Validate and Publish
 
 - Use `.agents/skills/exaterm-validate-change/SKILL.md` and its PR-ready reference for validation. Resolve required check failures caused by the change before committing; report unresolved failures.
 - Stage only confirmed paths and inspect the staged diff. Use focused English commits with the repository's change-type prefix. Preserve an explicitly requested commit split.
 - Push the branch to `origin` with upstream tracking. Do not force-push without explicit authorization.
-- Create a draft PR to `dev` in `caribouHY/exaterm` using the connected GitHub app. Never use `gh`, the GitHub website, or an API fallback. Use ready-for-review only when requested.
-- Attach every created PR with `attach_artifact`. If PR creation is unavailable, report the successful push and the remaining blocker.
+- Create a draft PR to `dev` in `caribouHY/exaterm` through the connected GitHub integration. Use ready-for-review only when requested. If creation is unavailable, report the push result and blocker without switching publication channels.
+- Verify the PR URL, base, head and draft status. Link the PR in the response and attach it to the task when supported. If attachment fails, report the existing PR URL without creating another PR.
 
 ## PR Content and Completion
 

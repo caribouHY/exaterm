@@ -34,7 +34,7 @@ state machine. Leave test execution and live/runtime checks to the parent. For
 changes also reviewed by exaterm-contract-reviewer, focus on ownership and races;
 identify contract dependencies without repeating a full public API review.
 
-Do not query or wait for Codacy unless the user explicitly requests retrieval.
+Follow AGENTS.md for Codacy retrieval.
 Do not infer GUI, device, optimized-executable, or remote-analysis success from
 static code or unit tests. Keep terminal content, targets, usernames, prompts,
 private paths, and secrets out of findings.

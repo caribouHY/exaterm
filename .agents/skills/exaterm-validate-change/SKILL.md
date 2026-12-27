@@ -12,23 +12,30 @@ Choose checks from the final diff. Run from the repository root in Windows Power
 - Use `pnpm run`, not `npm run` or `corepack`. Use Cargo with `--manifest-path src-tauri/Cargo.toml`; do not change into `src-tauri` for validation.
 - Run `pnpm`, `cargo`, and `npm` with the required elevated execution permissions.
 - Keep a failed standard command in the report; do not substitute another command to make the result appear green.
-- Do not run application builds for documentation, agent guidance, or Skill-only changes unless requested or application behavior is affected.
+- Start formatting validation with `pnpm run format:check` for frontend, documentation, guidance and PR checks. Inspect failures before writing. Format only intended files with the applicable formatter, review the diff, then repeat the check. Use `pnpm run format` only after confirming the full write scope is intended and free of unrelated edits. Report unrelated failures separately.
+- Skip application builds for documentation, agent guidance or Skill-only changes unless requested or application behavior is affected.
 
 ## Required Checks
 
 Apply every matching category. These frontend and Rust checks include their required CI tests and lint checks.
 
-- **Frontend code, tests, React, TypeScript, CSS, locales, frontend dependencies or build/test configuration:** `pnpm run format`, `pnpm run test:frontend`, `pnpm run build`.
+- **Frontend code, tests, React, TypeScript, CSS, locales, frontend dependencies or build/test configuration:** `pnpm run test:frontend`, `pnpm run build`.
 - **Rust code, tests, Tauri commands, Cargo files or backend dependencies:** `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`.
 - **Frontend/backend boundary, shared payloads or invoke surface:** both frontend and Rust checks.
 - **Installer, sidecar, CLI binary, runtime packaging or Tauri bundle integration:** relevant code checks plus `pnpm run tauri build --debug`.
-- **Documentation, agent guidance or Skills only:** `pnpm run format` and `pnpm run format:check`; check changed paths, links and frontmatter. For changed Skills, use `skill-creator` and its `quick_validate.py`.
+- **Documentation, agent guidance or Skills:** verify changed paths, links, heading anchors and referenced source owners. Apply the guidance checks below even in mixed changes.
+
+## Agent Guidance Checks
+
+- Parse affected Skill YAML frontmatter and check that each name matches its directory and its description identifies the intended scope. Check any optional metadata for consistency.
+- Parse affected custom agent TOML and verify the name, description, read-only mode and review instructions. Compare role names, paths and review triggers with `AGENTS.md` and the calling Skills.
+- Follow each affected route from `AGENTS.md` to the Skill, reviewer and referenced files. Check the actual file inventory, including installable Skill references and custom agent files outside the formatting globs. Use available YAML/TOML parsers or equivalent validators.
 
 ## Conditional References
 
 Read only matching references; their requirements add to the checks above.
 
-- For any `exaterm-cli` change, read [CLI contract synchronization](references/cli-contract.md), including when determining that no public contract changed.
+- For changes to the CLI, its installable Skill or shared behavior visible through the CLI, read [CLI contract synchronization](references/cli-contract.md), including when determining that no public contract changed.
 - For protocol setup, cancellation, timeouts or a Tauri command's async call chain, read [optimized runtime validation](references/optimized-runtime.md).
 - Before publishing or claiming PR readiness, read [PR-ready validation](references/pr-ready.md).
 
