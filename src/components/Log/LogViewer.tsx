@@ -1,10 +1,12 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import { FileText, FolderOpen, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { LogBulkDeleteResult, LogSession } from "../../types";
-import { EmptyState, FeedbackMessage } from "../Common";
+import { EmptyState, FeedbackMessage, PopoverMenu } from "../Common";
 import {
   createLogViewerLoadController,
   createLogViewerLoadState,
@@ -12,14 +14,26 @@ import {
 } from "./logViewerLoadController";
 import "./LogViewer.css";
 
+interface LogContextMenu {
+  row: HTMLTableRowElement;
+  filePath: string;
+  x: number;
+  y: number;
+}
+
 export default function LogViewer() {
   const { t, i18n } = useTranslation();
+  const headingId = useId();
   const [loadState, setLoadState] = useState(createLogViewerLoadState);
   const controllerRef = useRef<ReturnType<typeof createLogViewerLoadController> | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteStatus, setDeleteStatus] = useState("");
   const [isOpeningLogDir, setIsOpeningLogDir] = useState(false);
   const [openLogDirFailed, setOpenLogDirFailed] = useState(false);
+  const [contextMenu, setContextMenu] = useState<LogContextMenu | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const [copyStatus, setCopyStatus] = useState<"success" | "error" | null>(null);
+  const copyRequestId = useRef(0);
 
   useEffect(() => {
     const controller = createLogViewerLoadController(
@@ -39,6 +53,50 @@ export default function LogViewer() {
 
   const presentation = getLogViewerPresentation(loadState, isDeleting);
   const { sessions } = presentation;
+
+  useLayoutEffect(() => {
+    const menu = contextMenuRef.current;
+    if (!contextMenu || !menu) return;
+
+    const viewportMargin = 8;
+    const { width, height } = menu.getBoundingClientRect();
+    const clamp = (position: number, available: number, size: number) =>
+      Math.max(viewportMargin, Math.min(position, available - size - viewportMargin));
+    menu.style.left = `${clamp(contextMenu.x, window.innerWidth, width)}px`;
+    menu.style.top = `${clamp(contextMenu.y, window.innerHeight, height)}px`;
+
+    const closeMenu = () => {
+      setContextMenu(null);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!menu.contains(event.target as Node)) closeMenu();
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("blur", closeMenu);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("blur", closeMenu);
+    };
+  }, [contextMenu]);
+
+  const dismissContextMenu = () => {
+    setContextMenu(null);
+    contextMenu?.row.focus({ preventScroll: true });
+  };
+
+  const copyPath = async (filePath: string) => {
+    const requestId = ++copyRequestId.current;
+    setCopyStatus(null);
+    let status: "success" | "error" = "success";
+    try {
+      await writeText(filePath);
+    } catch {
+      status = "error";
+    }
+    if (requestId === copyRequestId.current) setCopyStatus(status);
+  };
 
   const handleOpenLogDir = async () => {
     setIsOpeningLogDir(true);
@@ -111,10 +169,10 @@ export default function LogViewer() {
   };
 
   return (
-    <div className="log-viewer">
+    <div className="log-viewer" onWheel={contextMenu ? dismissContextMenu : undefined}>
       <div className="log-viewer__header">
         <div className="log-viewer__heading">
-          <h2>{t("logs.title")}</h2>
+          <h2 id={headingId}>{t("logs.title")}</h2>
           <div className="log-viewer__directory">
             {loadState.logDir.data !== null && (
               <div className="log-viewer__subtitle">{loadState.logDir.data}</div>
@@ -181,6 +239,13 @@ export default function LogViewer() {
           {deleteStatus}
         </FeedbackMessage>
       )}
+      {copyStatus && (
+        <div role={copyStatus === "error" ? "alert" : "status"}>
+          <FeedbackMessage tone={copyStatus} className="log-viewer__status">
+            {t(copyStatus === "success" ? "logs.path_copied" : "logs.copy_path_failed")}
+          </FeedbackMessage>
+        </div>
+      )}
 
       {loadState.sessions.phase === "loading" && (
         <div role="status" className="log-viewer__status">
@@ -207,7 +272,35 @@ export default function LogViewer() {
           </thead>
           <tbody>
             {sessions.map((s) => (
-              <tr key={`${s.session_id}-${s.log_mode}-${s.started_at}-${s.file_path}`}>
+              <tr
+                key={`${s.session_id}-${s.log_mode}-${s.started_at}-${s.file_path}`}
+                className="log-table__row"
+                tabIndex={0}
+                aria-haspopup="menu"
+                aria-keyshortcuts="Shift+F10 ContextMenu"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setContextMenu({
+                    row: event.currentTarget,
+                    filePath: s.file_path,
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                  setContextMenu({
+                    row: event.currentTarget,
+                    filePath: s.file_path,
+                    x: left,
+                    y: bottom,
+                  });
+                }}
+              >
                 <td>
                   <span className={`log-table__type log-table__type--${s.connection_type}`}>
                     {s.connection_type}
@@ -228,6 +321,35 @@ export default function LogViewer() {
           </tbody>
         </table>
       )}
+      {contextMenu &&
+        presentation.showTable &&
+        createPortal(
+          <div
+            className="log-viewer__context-menu"
+            ref={contextMenuRef}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setContextMenu(null);
+            }}
+          >
+            <PopoverMenu
+              items={[
+                {
+                  key: "copy-path",
+                  label: t("logs.copy_path"),
+                  action: () => void copyPath(contextMenu.filePath),
+                },
+              ]}
+              autoFocus
+              ariaLabelledBy={headingId}
+              onClose={dismissContextMenu}
+              onAction={(action) => {
+                dismissContextMenu();
+                action();
+              }}
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
