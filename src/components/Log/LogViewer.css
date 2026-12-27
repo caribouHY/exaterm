@@ -89,6 +89,11 @@
   padding: 40px;
 }
 
+.log-viewer__context-menu {
+  position: fixed;
+  z-index: var(--stack-local-popover);
+}
+
 .log-table {
   width: 100%;
   border-collapse: collapse;
@@ -114,6 +119,11 @@
 
 .log-table tr:hover td {
   background: var(--color-interactive-hover);
+}
+
+.log-table__row:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -1px;
 }
 
 .log-table__type {

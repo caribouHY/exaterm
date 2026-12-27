@@ -5,6 +5,7 @@
 ### Added
 
 - Open the default log folder from the Session Logs view.
+- Copy a log file's full path from its context menu in the Session Logs view.
 
 ### Changed
 
