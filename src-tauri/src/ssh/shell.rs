@@ -18,7 +18,7 @@ pub(super) async fn start_session<H, J>(
     rows: u32,
     diagnostic: Option<&SshDiagnostic>,
     mut attempt: Option<&mut ConnectAttempt>,
-) -> Result<Channel<client::Msg>, String>
+) -> Result<(Channel<client::Msg>, StartupOutput), String>
 where
     H: client::Handler + 'static,
     J: client::Handler + 'static,
@@ -35,21 +35,26 @@ where
         )),
     )
     .await;
-    let result = result.and_then(|()| {
+    let result = result.and_then(|output| {
         if attempt
             .as_mut()
             .is_some_and(|attempt| !attempt.begin_completion())
         {
             Err("The SSH connection attempt was cancelled".to_string())
         } else {
-            Ok(())
+            Ok(output)
         }
     });
-    if let Err(error) = result {
-        cleanup_failed_connection(channel.as_ref(), handle, jump_handle).await;
-        return Err(error);
+    match result {
+        Ok(output) => Ok((
+            channel.expect("successful shell setup owns a channel"),
+            output,
+        )),
+        Err(error) => {
+            cleanup_failed_connection(channel.as_ref(), handle, jump_handle).await;
+            Err(error)
+        }
     }
-    Ok(channel.expect("successful shell setup owns a channel"))
 }
 
 pub(super) async fn open_and_start_shell<H: client::Handler + 'static>(
@@ -58,7 +63,7 @@ pub(super) async fn open_and_start_shell<H: client::Handler + 'static>(
     cols: u32,
     rows: u32,
     diagnostic: Option<&SshDiagnostic>,
-) -> Result<(), String> {
+) -> Result<StartupOutput, String> {
     if let Some(diagnostic) = diagnostic {
         diagnostic.progress("target", "opening_session");
         diagnostic.info("target: opening session channel");
@@ -80,24 +85,66 @@ pub(super) async fn open_and_start_shell<H: client::Handler + 'static>(
     if let Some(diagnostic) = diagnostic {
         diagnostic.info("target: requesting pty");
     }
+    let mut startup = StartupOutput::default();
     ShellStartRequest::Pty { cols, rows }
-        .send_and_confirm(channel)
+        .send_and_confirm(channel, &mut startup)
         .await?;
     if let Some(diagnostic) = diagnostic {
         diagnostic.info("target: requesting shell");
     }
-    ShellStartRequest::Shell.send_and_confirm(channel).await
+    ShellStartRequest::Shell
+        .send_and_confirm(channel, &mut startup)
+        .await?;
+    Ok(startup)
 }
 
-pub(super) enum ShellStartRequest {
+// Waiting for buffer space here would block the PTY or shell reply behind the data.
+const STARTUP_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct StartupOutput {
+    bytes: Vec<u8>,
+    // Compact boundaries avoid allocating a ChannelMsg per byte for alternating streams.
+    ends: Vec<(u32, bool)>,
+}
+
+impl StartupOutput {
+    fn push(&mut self, message: ChannelMsg) -> Result<(), String> {
+        let (data, extended) = match message {
+            ChannelMsg::Data { data } => (data, false),
+            ChannelMsg::ExtendedData { data, .. } => (data, true),
+            _ => return Ok(()),
+        };
+        if data.len() > STARTUP_OUTPUT_LIMIT - self.bytes.len() {
+            return Err("SSH startup output exceeded the buffer limit".into());
+        }
+        if !data.is_empty() {
+            self.bytes.extend_from_slice(&data);
+            self.ends.push((self.bytes.len() as u32, extended));
+        }
+        Ok(())
+    }
+
+    pub(super) fn chunks(&self) -> impl Iterator<Item = (&[u8], bool)> {
+        let mut start = 0;
+        self.ends.iter().map(move |&(end, extended)| {
+            let bytes = &self.bytes[start..end as usize];
+            start = end as usize;
+            (bytes, extended)
+        })
+    }
+}
+
+enum ShellStartRequest {
     Pty { cols: u32, rows: u32 },
     Shell,
 }
 
 impl ShellStartRequest {
-    pub(super) async fn send_and_confirm(
+    async fn send_and_confirm(
         self,
         channel: &mut Channel<client::Msg>,
+        startup: &mut StartupOutput,
     ) -> Result<(), String> {
         let (timeout, timeout_error, failure) = match self {
             Self::Pty { .. } => (SSH_PTY_TIMEOUT, SSH_PTY_TIMEOUT_ERROR, "PTY request failed"),
@@ -123,8 +170,7 @@ impl ShellStartRequest {
                     Some(ChannelMsg::Failure | ChannelMsg::Eof | ChannelMsg::Close) | None => {
                         return Err(failure.to_string());
                     }
-                    // Data is already queued by SshClientHandler; only consume the channel copy.
-                    Some(_) => {}
+                    Some(message) => startup.push(message)?,
                 }
             }
         })

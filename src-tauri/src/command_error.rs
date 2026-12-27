@@ -105,6 +105,7 @@ impl BackendCommandError {
                 "ssh.jump_profile_key_missing"
             }
             "Specify a private key file" => "ssh.private_key_required",
+            "SSH startup output exceeded the buffer limit" => "ssh.startup_output_limit",
             "PTY request failed" => "ssh.pty_request_failed",
             "Shell request failed" => "ssh.shell_request_failed",
             "Secret value cannot be empty" => "ai.secret_empty",

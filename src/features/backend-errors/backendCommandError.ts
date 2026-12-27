@@ -64,6 +64,7 @@ const errorKeys: Record<string, string> = {
   "ssh.jump_profile_username_missing": "backend_errors.ssh_jump_profile_username_missing",
   "ssh.jump_profile_key_missing": "backend_errors.ssh_jump_profile_key_missing",
   "ssh.private_key_required": "backend_errors.ssh_private_key_required",
+  "ssh.startup_output_limit": "backend_errors.ssh_startup_output_limit",
   "ssh.pty_request_failed": "backend_errors.ssh_pty_request_failed",
   "ssh.shell_request_failed": "backend_errors.ssh_shell_request_failed",
   "ssh.channel_open_failed": "backend_errors.ssh_channel_open_failed",

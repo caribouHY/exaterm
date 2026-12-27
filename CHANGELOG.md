@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Prevent bursts of SSH output from dropping data from the terminal and active logs. SSH setup now fails explicitly if output before shell confirmation exceeds 1 MiB.
 - Ask for confirmation before closing the Settings tab with unsaved changes.
 - Prevent resetting an individual shortcut to its default when another action already uses that key combination.
 - Hide the connection status indicator when no terminal tab is active.

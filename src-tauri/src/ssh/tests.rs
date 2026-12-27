@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use russh::keys::PublicKey;
@@ -15,54 +15,14 @@ use super::client_config::{algorithm_catalog, build_client_config, validate_algo
 use super::diagnostics::{ssh_diagnostic_event_name, ssh_progress_event_name};
 use super::host_key::{HostKeyHandling, HostKeyVerifier};
 use super::io::{
-    process_ssh_output, record_ssh_read_drop, run_ssh_channel_operation_with_timeout,
-    run_ssh_operation_with_timeout, ssh_read_overflow_event_name, start_ssh_cleanup,
-    SshReadDropNotice, SshReadDropState, SshReadRequest, SshReadStreamKind, SshSessionEntry,
-    SSH_CONNECT_TIMEOUT_ERROR, SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS, SSH_WRITE_ERROR,
-    SSH_WRITE_TIMEOUT_ERROR,
+    run_ssh_channel_operation_with_timeout, run_ssh_operation_with_timeout, start_ssh_cleanup,
+    SshSessionEntry, SSH_CONNECT_TIMEOUT_ERROR, SSH_WRITE_ERROR, SSH_WRITE_TIMEOUT_ERROR,
 };
 use super::private_key_requires_passphrase;
 use super::profiles::normalize_profile_auth_method;
 use super::types::SshAuthRequest;
 use crate::config::{SshAlgorithmSelection, SshConfig};
 use crate::ssh_known_hosts::HostKeyCheckStatus;
-use crate::terminal_control::{TerminalControlState, TerminalProtocol};
-
-#[tokio::test]
-async fn stdout_and_extended_data_share_fifo_decoding_and_snapshot_cursors() {
-    let terminals = TerminalControlState::new();
-    terminals
-        .register_session("s1".into(), TerminalProtocol::Ssh, "test".into())
-        .await;
-    let (tx, rx) = tokio::sync::mpsc::channel(3);
-    let encoded = "😀".as_bytes();
-    for (stream_kind, data) in [
-        (SshReadStreamKind::Data, encoded[..2].to_vec()),
-        (SshReadStreamKind::ExtendedData, encoded[2..].to_vec()),
-        (SshReadStreamKind::Data, b"tail".to_vec()),
-    ] {
-        tx.send(SshReadRequest { data, stream_kind }).await.unwrap();
-    }
-    let (stop, stop_requested) = tokio::sync::oneshot::channel();
-    stop.send(()).unwrap();
-    let mut events = Vec::new();
-    process_ssh_output(&terminals, "s1", rx, stop_requested, |name, output| {
-        events.push((name.to_string(), output));
-    })
-    .await;
-    assert!(tx.is_closed());
-    assert_eq!(events.len(), 3);
-    assert_eq!(events[0].0, "ssh://data/s1");
-    assert_eq!(events[0].1.output, "");
-    assert_eq!(events[1].0, "ssh://error/s1");
-    assert_eq!(events[1].1.output, "😀");
-    assert_eq!((events[1].1.start_cursor, events[1].1.cursor), (0, 1));
-    assert_eq!(events[2].0, "ssh://data/s1");
-    assert_eq!((events[2].1.start_cursor, events[2].1.cursor), (1, 5));
-    let snapshot = terminals.read_output("s1", 100).await.unwrap();
-    assert_eq!(snapshot.output, "😀tail");
-    assert_eq!(snapshot.cursor, events[2].1.cursor);
-}
 
 #[tokio::test]
 async fn an_explicit_disconnect_waits_for_peer_cleanup_without_taking_ownership() {
@@ -133,50 +93,6 @@ fn gui_saved_profile_and_direct_control_use_distinct_host_key_handling() {
     assert_ne!(
         HostKeyHandling::PromptUnknown,
         HostKeyHandling::RequireTrusted
-    );
-}
-
-#[test]
-fn read_overflow_event_name_scopes_to_session_id() {
-    assert_eq!(
-        ssh_read_overflow_event_name("session-1"),
-        "ssh://read-overflow/session-1"
-    );
-}
-
-#[test]
-fn read_drop_state_reports_first_drop_only_until_interval() {
-    let state = Arc::new(StdMutex::new(SshReadDropState::default()));
-
-    assert_eq!(
-        record_ssh_read_drop(&state, 32),
-        Some(SshReadDropNotice {
-            dropped_chunks: 1,
-            dropped_bytes: 32,
-        })
-    );
-    assert_eq!(record_ssh_read_drop(&state, 64), None);
-
-    let state = state.lock().unwrap();
-    assert_eq!(state.dropped_chunks, 2);
-    assert_eq!(state.dropped_bytes, 96);
-}
-
-#[test]
-fn read_drop_state_reports_every_notice_interval() {
-    let state = Arc::new(StdMutex::new(SshReadDropState::default()));
-    let mut last_notice = None;
-
-    for _ in 0..SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS {
-        last_notice = record_ssh_read_drop(&state, 1);
-    }
-
-    assert_eq!(
-        last_notice,
-        Some(SshReadDropNotice {
-            dropped_chunks: SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS,
-            dropped_bytes: SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS,
-        })
     );
 }
 

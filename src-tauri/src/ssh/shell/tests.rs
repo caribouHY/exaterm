@@ -18,6 +18,7 @@ enum Reply {
     Close,
     Disconnect,
     Delayed,
+    StartupBytes(usize),
 }
 
 #[derive(Clone)]
@@ -71,6 +72,10 @@ impl TestServer {
             Reply::Success => {
                 session.data(channel, b"banner".to_vec())?;
                 session.extended_data(channel, 1, b"notice".to_vec())?;
+                session.channel_success(channel)
+            }
+            Reply::StartupBytes(len) => {
+                session.extended_data(channel, 1, vec![b'x'; len])?;
                 session.channel_success(channel)
             }
             Reply::Failure => session.channel_failure(channel),
@@ -247,6 +252,15 @@ struct Fixture {
 }
 
 async fn fixture(pty: Reply, shell: Reply, jump: bool) -> Fixture {
+    fixture_with_config(pty, shell, jump, client::Config::default()).await
+}
+
+async fn fixture_with_config(
+    pty: Reply,
+    shell: Reply,
+    jump: bool,
+    config: client::Config,
+) -> Fixture {
     let (requests, rx) = mpsc::unbounded_channel();
     let target = TestServer {
         pty,
@@ -276,7 +290,7 @@ async fn fixture(pty: Reply, shell: Reply, jump: bool) -> Fixture {
     });
     let client = TestClient::default();
     let output = client.output.clone();
-    let config = Arc::new(client::Config::default());
+    let config = Arc::new(config);
     let transport_client = if jump {
         TestClient::default()
     } else {
@@ -321,11 +335,13 @@ async fn assert_released(fixture: &Fixture) {
 async fn success_confirms_both_requests_without_duplicating_output() {
     for jump in [false, true] {
         let mut fixture = fixture(Reply::Success, Reply::Success, jump).await;
-        let channel = start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
-            .await
-            .unwrap();
+        let (channel, startup) =
+            start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+                .await
+                .unwrap();
         assert_eq!(fixture.requests.recv().await.unwrap().0, "pty");
-        assert_eq!(fixture.requests.recv().await.unwrap().0, "shell");
+        let (stage, server, id) = fixture.requests.recv().await.unwrap();
+        assert_eq!(stage, "shell");
         assert_eq!(
             *fixture.output.lock().unwrap(),
             vec![
@@ -343,24 +359,32 @@ async fn success_confirms_both_requests_without_duplicating_output() {
                 "fixture".into(),
             )
             .await;
-        let (tx, rx) = mpsc::channel(8);
-        for data in fixture.output.lock().unwrap().clone() {
-            tx.try_send(crate::ssh::io::SshReadRequest {
-                data,
-                stream_kind: crate::ssh::io::SshReadStreamKind::Data,
-            })
-            .unwrap();
-        }
-        drop(tx);
-        let (_stop, stop_requested) = tokio::sync::oneshot::channel();
-        crate::ssh::io::process_ssh_output(&terminals, "fixture", rx, stop_requested, |_, _| {})
-            .await;
+        server.data(id, b"same\nsame\n".to_vec()).await.unwrap();
+        server.extended_data(id, 1, b"last".to_vec()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while fixture.output.lock().unwrap().len() < 6 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let (mut reader, _writer) = channel.split();
+        let (stop, stop_requested) = tokio::sync::oneshot::channel();
+        stop.send(()).unwrap();
+        crate::ssh::io::process_ssh_output(
+            &terminals,
+            "fixture",
+            startup,
+            &mut reader,
+            stop_requested,
+            |_, _| {},
+        )
+        .await;
         assert_eq!(
             terminals.read_output("fixture", 100).await.unwrap().output,
-            "bannernoticebannernotice"
+            "bannernoticebannernoticesame\nsame\nlast"
         );
-        cleanup_failed_connection(Some(&channel), &fixture.handle, fixture.jump.as_ref()).await;
-        drop(channel);
+        cleanup_failed_connection(None, &fixture.handle, fixture.jump.as_ref()).await;
         assert_released(&fixture).await;
     }
 }
@@ -545,7 +569,7 @@ async fn failure_does_not_prevent_a_fresh_successful_attempt() {
     let retry = fixture(Reply::Success, Reply::Success, false).await;
     let state = ConnectAttemptState::new("The SSH connection attempt was cancelled", "duplicate");
     let mut attempt = state.register("retry".into()).unwrap();
-    let channel = start_session(
+    let (channel, _) = start_session(
         &retry.handle,
         retry.jump.as_ref(),
         80,
@@ -558,4 +582,217 @@ async fn failure_does_not_prevent_a_fresh_successful_attempt() {
     assert!(!state.cancel("retry"));
     cleanup_failed_connection(Some(&channel), &retry.handle, retry.jump.as_ref()).await;
     assert_released(&retry).await;
+}
+
+#[test]
+fn startup_limit_counts_both_streams_and_accepts_exact_limit() {
+    let mut startup = StartupOutput::default();
+    startup
+        .push(ChannelMsg::Data {
+            data: vec![1; STARTUP_OUTPUT_LIMIT - 1].into(),
+        })
+        .unwrap();
+    startup
+        .push(ChannelMsg::ExtendedData {
+            ext: 1,
+            data: vec![2].into(),
+        })
+        .unwrap();
+    assert_eq!(startup.chunks().count(), 2);
+    assert_eq!(
+        startup
+            .push(ChannelMsg::Data {
+                data: vec![3].into()
+            })
+            .unwrap_err(),
+        "SSH startup output exceeded the buffer limit"
+    );
+}
+
+#[tokio::test]
+async fn burst_survives_delayed_reads_and_immediate_peer_close() {
+    for logging in [false, true] {
+        tokio::time::timeout(Duration::from_secs(20), burst_with_slow_reader(logging))
+            .await
+            .unwrap();
+    }
+}
+
+async fn burst_with_slow_reader(logging: bool) {
+    use crate::logger::{clear_session_logs, start_manual_log, LoggerState};
+    use crate::terminal_control::{TerminalControlState, TerminalProtocol};
+    let mut config = client::Config::default();
+    config.window_size = 4096;
+    config.maximum_packet_size = 2048;
+    let mut fixture = fixture_with_config(Reply::Success, Reply::Success, false, config).await;
+    let (channel, startup) =
+        start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+            .await
+            .unwrap();
+    fixture.requests.recv().await.unwrap();
+    let (_, server, id) = fixture.requests.recv().await.unwrap();
+    let (mut reader, _writer) = channel.split();
+    let terminals = TerminalControlState::new();
+    let dir = tempfile::tempdir().unwrap();
+    let logger = LoggerState::with_paths(dir.path().into(), dir.path().join("index.json"));
+    terminals.set_logger(logger.clone());
+    terminals
+        .register_session("s1".into(), TerminalProtocol::Ssh, "fixture".into())
+        .await;
+    let path = if logging {
+        Some(
+            start_manual_log(
+                &logger,
+                "s1".into(),
+                "ssh".into(),
+                "fixture".into(),
+                None,
+                None,
+            )
+            .await
+            .unwrap(),
+        )
+    } else {
+        None
+    };
+    let producer = tokio::spawn(async move {
+        let mut expected = String::from("bannernoticebannernotice");
+        for i in 0..2048 {
+            let line = format!("{i:04} 界\n");
+            expected.push_str(&line);
+            if i % 2 == 0 {
+                server.data(id, line.into_bytes()).await.unwrap();
+            } else {
+                server
+                    .extended_data(id, 1, line.into_bytes())
+                    .await
+                    .unwrap();
+            }
+        }
+        server.close(id).await.unwrap();
+        expected
+    });
+    // TestClient observes packets without crediting the receive window.
+    while fixture
+        .output
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>()
+        < 4096
+    {
+        tokio::task::yield_now().await;
+    }
+    assert!(!producer.is_finished());
+    let (_stop, stop_requested) = tokio::sync::oneshot::channel();
+    let mut received = String::new();
+    crate::ssh::io::process_ssh_output(
+        &terminals,
+        "s1",
+        startup,
+        &mut reader,
+        stop_requested,
+        |_, event| received.push_str(&event.output),
+    )
+    .await;
+    let expected = producer.await.unwrap();
+    assert_eq!(received, expected);
+    assert_eq!(
+        terminals
+            .read_output("s1", expected.len())
+            .await
+            .unwrap()
+            .output,
+        expected
+    );
+    terminals.mark_disconnected("s1").await;
+    clear_session_logs(&logger, "s1").await;
+    if let Some(path) = path {
+        assert!(std::fs::read_to_string(path).unwrap().ends_with(&expected));
+    }
+    cleanup_failed_connection(None, &fixture.handle, fixture.jump.as_ref()).await;
+}
+
+#[tokio::test]
+async fn setup_limit_spans_pty_and_shell_and_releases_failed_transport() {
+    for extra in [1, 0] {
+        let fixture = fixture(
+            Reply::StartupBytes(STARTUP_OUTPUT_LIMIT / 2),
+            Reply::StartupBytes(STARTUP_OUTPUT_LIMIT / 2 + extra),
+            false,
+        )
+        .await;
+        let result =
+            start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None).await;
+        if extra == 1 {
+            assert_eq!(
+                result.err().unwrap(),
+                "SSH startup output exceeded the buffer limit"
+            );
+        } else {
+            let (channel, output) = result.unwrap();
+            assert_eq!(output.bytes.len(), STARTUP_OUTPUT_LIMIT);
+            cleanup_failed_connection(Some(&channel), &fixture.handle, fixture.jump.as_ref()).await;
+        }
+        assert_released(&fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn stdout_and_extended_data_share_fifo_decoding_and_snapshot_cursors() {
+    use crate::terminal_control::{TerminalControlState, TerminalProtocol};
+    let fixture = fixture(Reply::Success, Reply::Success, false).await;
+    let (channel, _) = start_session(&fixture.handle, fixture.jump.as_ref(), 80, 24, None, None)
+        .await
+        .unwrap();
+    let (mut reader, _writer) = channel.split();
+    let terminals = TerminalControlState::new();
+    terminals
+        .register_session("s1".into(), TerminalProtocol::Ssh, "test".into())
+        .await;
+    let mut startup = StartupOutput::default();
+    let encoded = "😀".as_bytes();
+    startup
+        .push(ChannelMsg::Data {
+            data: encoded[..2].to_vec().into(),
+        })
+        .unwrap();
+    startup
+        .push(ChannelMsg::ExtendedData {
+            ext: 1,
+            data: encoded[2..].to_vec().into(),
+        })
+        .unwrap();
+    startup
+        .push(ChannelMsg::Data {
+            data: b"tail".to_vec().into(),
+        })
+        .unwrap();
+    let (stop, stop_requested) = tokio::sync::oneshot::channel();
+    stop.send(()).unwrap();
+    let mut events = Vec::new();
+    crate::ssh::io::process_ssh_output(
+        &terminals,
+        "s1",
+        startup,
+        &mut reader,
+        stop_requested,
+        |name, output| {
+            events.push((name.to_string(), output));
+        },
+    )
+    .await;
+    cleanup_failed_connection(None, &fixture.handle, fixture.jump.as_ref()).await;
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].0, "ssh://data/s1");
+    assert_eq!(events[0].1.output, "");
+    assert_eq!(events[1].0, "ssh://error/s1");
+    assert_eq!(events[1].1.output, "😀");
+    assert_eq!((events[1].1.start_cursor, events[1].1.cursor), (0, 1));
+    assert_eq!(events[2].0, "ssh://data/s1");
+    assert_eq!((events[2].1.start_cursor, events[2].1.cursor), (1, 5));
+    let snapshot = terminals.read_output("s1", 100).await.unwrap();
+    assert_eq!(snapshot.output, "😀tail");
+    assert_eq!(snapshot.cursor, events[2].1.cursor);
 }

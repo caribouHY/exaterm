@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use russh::keys::PublicKeyOrCertificate;
-use russh::{ChannelId, Disconnect};
-use serde::Serialize;
+use russh::{ChannelMsg, ChannelReadHalf, Disconnect};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::sync::{oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time;
 
@@ -28,10 +27,6 @@ pub(super) struct SshSession {
     pub(super) read_processor: SshReadProcessor,
 }
 
-pub(super) const SSH_READ_QUEUE_CAPACITY: usize = 1024;
-pub(super) const SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS: usize = 1024;
-const SSH_READ_DROP_STATUS_LINE: &str =
-    "\r\n[ExaTerm] Some SSH output was dropped because the read queue was full.\r\n";
 pub(super) const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const SSH_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const SSH_CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -50,105 +45,6 @@ pub(super) const SSH_WRITE_ERROR: &str = "SSH send error";
 pub(super) const SSH_WRITE_TIMEOUT_ERROR: &str = "SSH send timed out";
 const SSH_RESIZE_ERROR: &str = "SSH resize error";
 const SSH_RESIZE_TIMEOUT_ERROR: &str = "SSH resize timed out";
-
-pub(super) struct SshReadRequest {
-    pub(super) data: Vec<u8>,
-    pub(super) stream_kind: SshReadStreamKind,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum SshReadStreamKind {
-    Data,
-    ExtendedData,
-}
-
-impl SshReadStreamKind {
-    fn event_name(self, session_id: &str) -> String {
-        match self {
-            Self::Data => format!("ssh://data/{session_id}"),
-            Self::ExtendedData => format!("ssh://error/{session_id}"),
-        }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct SshReadDropState {
-    pub(super) dropped_chunks: usize,
-    pub(super) dropped_bytes: usize,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct SshReadDropNotice {
-    pub(super) dropped_chunks: usize,
-    pub(super) dropped_bytes: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct SshReadOverflowEvent {
-    dropped_chunks: usize,
-    dropped_bytes: usize,
-    queue_capacity: usize,
-}
-
-pub(super) fn ssh_read_overflow_event_name(session_id: &str) -> String {
-    format!("ssh://read-overflow/{session_id}")
-}
-
-pub(super) fn record_ssh_read_drop(
-    drop_state: &Arc<StdMutex<SshReadDropState>>,
-    dropped_bytes: usize,
-) -> Option<SshReadDropNotice> {
-    let mut state = drop_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    state.dropped_chunks = state.dropped_chunks.saturating_add(1);
-    state.dropped_bytes = state.dropped_bytes.saturating_add(dropped_bytes);
-
-    if state.dropped_chunks == 1
-        || state
-            .dropped_chunks
-            .is_multiple_of(SSH_READ_DROP_NOTICE_INTERVAL_CHUNKS)
-    {
-        Some(SshReadDropNotice {
-            dropped_chunks: state.dropped_chunks,
-            dropped_bytes: state.dropped_bytes,
-        })
-    } else {
-        None
-    }
-}
-
-async fn enqueue_ssh_read(
-    app: &AppHandle,
-    terminals: &TerminalControlState,
-    session_id: &str,
-    read_tx: mpsc::Sender<SshReadRequest>,
-    drop_state: Arc<StdMutex<SshReadDropState>>,
-    request: SshReadRequest,
-) {
-    match read_tx.try_send(request) {
-        Ok(()) | Err(TrySendError::Closed(_)) => {}
-        Err(TrySendError::Full(request)) => {
-            if let Some(notice) = record_ssh_read_drop(&drop_state, request.data.len()) {
-                terminals
-                    .capture_notice(session_id, SSH_READ_DROP_STATUS_LINE)
-                    .await;
-                let _ = app.emit(
-                    &ssh_read_overflow_event_name(session_id),
-                    SshReadOverflowEvent {
-                        dropped_chunks: notice.dropped_chunks,
-                        dropped_bytes: notice.dropped_bytes,
-                        queue_capacity: SSH_READ_QUEUE_CAPACITY,
-                    },
-                );
-                let _ = app.emit(
-                    &SshReadStreamKind::ExtendedData.event_name(session_id),
-                    SSH_READ_DROP_STATUS_LINE,
-                );
-            }
-        }
-    }
-}
 
 pub(super) async fn run_ssh_operation_with_timeout<T, F>(
     timeout: Duration,
@@ -240,49 +136,9 @@ impl SshState {
 }
 
 pub(super) struct SshClientHandler {
-    pub(super) app: AppHandle,
-    pub(super) session_id: String,
-    pub(super) sessions: SshSessions,
     pub(super) host_verifier: HostKeyVerifier,
     pub(super) host_key_prompter: Option<SshHostKeyPrompter>,
     pub(super) diagnostic: SshDiagnostic,
-    pub(super) terminals: TerminalControlState,
-    pub(super) workspace: WorkspaceState,
-    pub(super) logger: Option<LoggerState>,
-    pub(super) read_tx: mpsc::Sender<SshReadRequest>,
-    pub(super) read_drop_state: Arc<StdMutex<SshReadDropState>>,
-}
-
-impl Drop for SshClientHandler {
-    fn drop(&mut self) {
-        // russh can skip disconnected() when shutting down a tunnel whose jump transport closed.
-        // Reuse the same idempotent owner so that transport exit still finalizes the session.
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        runtime.spawn(self.begin_peer_cleanup());
-    }
-}
-
-impl SshClientHandler {
-    fn begin_peer_cleanup(&self) -> impl Future<Output = ()> + Send + 'static {
-        let session_id = self.session_id.clone();
-        let sessions = self.sessions.clone();
-        let cleanup = SshCleanup {
-            app: self.app.clone(),
-            session_id: session_id.clone(),
-            terminals: self.terminals.clone(),
-            workspace: self.workspace.clone(),
-            logger: self.logger.clone(),
-        };
-        async move {
-            // The russh loop must keep running to service sends by the cleanup owner.
-            start_ssh_cleanup(&sessions, &session_id, |session| {
-                cleanup.run(session, false)
-            })
-            .await;
-        }
-    }
 }
 
 impl russh::client::Handler for SshClientHandler {
@@ -308,91 +164,6 @@ impl russh::client::Handler for SshClientHandler {
                 server_public_key,
             )
             .await
-        }
-    }
-
-    fn data(
-        &mut self,
-        _channel: ChannelId,
-        data: &[u8],
-        _session: &mut russh::client::Session,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let app = self.app.clone();
-        let session_id = self.session_id.clone();
-        let read_tx = self.read_tx.clone();
-        let read_drop_state = self.read_drop_state.clone();
-        let terminals = self.terminals.clone();
-        let data = data.to_vec();
-        async move {
-            enqueue_ssh_read(
-                &app,
-                &terminals,
-                &session_id,
-                read_tx,
-                read_drop_state,
-                SshReadRequest {
-                    data,
-                    stream_kind: SshReadStreamKind::Data,
-                },
-            )
-            .await;
-            Ok(())
-        }
-    }
-
-    fn extended_data(
-        &mut self,
-        _channel: ChannelId,
-        _ext: u32,
-        data: &[u8],
-        _session: &mut russh::client::Session,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let app = self.app.clone();
-        let session_id = self.session_id.clone();
-        let read_tx = self.read_tx.clone();
-        let read_drop_state = self.read_drop_state.clone();
-        let terminals = self.terminals.clone();
-        let data = data.to_vec();
-        async move {
-            enqueue_ssh_read(
-                &app,
-                &terminals,
-                &session_id,
-                read_tx,
-                read_drop_state,
-                SshReadRequest {
-                    data,
-                    stream_kind: SshReadStreamKind::ExtendedData,
-                },
-            )
-            .await;
-            Ok(())
-        }
-    }
-
-    fn channel_close(
-        &mut self,
-        _channel: ChannelId,
-        _session: &mut russh::client::Session,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let cleanup = self.begin_peer_cleanup();
-        async move {
-            cleanup.await;
-            Ok(())
-        }
-    }
-
-    fn disconnected(
-        &mut self,
-        reason: russh::client::DisconnectReason<Self::Error>,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        let cleanup = self.begin_peer_cleanup();
-        async move {
-            cleanup.await;
-            match reason {
-                russh::client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
-                russh::client::DisconnectReason::Error(error) => Err(error),
-            }
         }
     }
 }
@@ -457,24 +228,38 @@ impl SshReadProcessor {
 }
 
 pub(super) fn spawn_ssh_read_processor(
-    app: &AppHandle,
+    runtime: &super::connection::SshConnectRuntime<'_>,
     session_id: &str,
-    terminals: TerminalControlState,
-    read_rx: mpsc::Receiver<SshReadRequest>,
+    mut reader: ChannelReadHalf,
+    startup: super::shell::StartupOutput,
 ) -> SshReadProcessor {
-    let app = app.clone();
-    let session_id = session_id.to_string();
+    let sessions = runtime.state.sessions.clone();
+    let cleanup = SshCleanup {
+        app: runtime.app.clone(),
+        session_id: session_id.to_owned(),
+        terminals: runtime.terminals.clone(),
+        workspace: runtime.workspace.clone(),
+        logger: runtime.logger.cloned(),
+    };
+    let session_id = session_id.to_owned();
     let (stop, stop_requested) = oneshot::channel();
     let worker = tokio::spawn(async move {
         process_ssh_output(
-            &terminals,
+            &cleanup.terminals,
             &session_id,
-            read_rx,
+            startup,
+            &mut reader,
             stop_requested,
             |event, output| {
-                let _ = app.emit(event, output);
+                let _ = cleanup.app.emit(event, output);
             },
         )
+        .await;
+        // The channel also ends when a jump transport disappears without a disconnect callback.
+        // Schedule cleanup without waiting for it: the cleanup owner joins this worker.
+        start_ssh_cleanup(&sessions, &session_id, |session| {
+            cleanup.run(session, false)
+        })
         .await;
     });
     SshReadProcessor { stop, worker }
@@ -483,25 +268,42 @@ pub(super) fn spawn_ssh_read_processor(
 pub(super) async fn process_ssh_output(
     terminals: &TerminalControlState,
     session_id: &str,
-    mut read_rx: mpsc::Receiver<SshReadRequest>,
-    mut stop_requested: oneshot::Receiver<()>,
+    startup: super::shell::StartupOutput,
+    reader: &mut ChannelReadHalf,
+    mut stop: oneshot::Receiver<()>,
     mut emit: impl FnMut(&str, TerminalOutputEvent),
 ) {
+    let data_event = format!("ssh://data/{session_id}");
+    let error_event = format!("ssh://error/{session_id}");
+    for (data, extended) in startup.chunks() {
+        if let Some(output) = terminals.append_output(session_id, data).await {
+            emit(if extended { &error_event } else { &data_event }, output);
+        }
+    }
+    drop(startup);
     let mut draining = false;
     loop {
-        let request = tokio::select! {
-            biased;
-            _ = &mut stop_requested, if !draining => {
-                // The handler can still own senders while the disconnect request is in flight.
-                read_rx.close();
-                draining = true;
-                continue;
+        let message = if draining {
+            // An explicit disconnect need not receive a peer close. Drain already queued messages.
+            reader.wait().now_or_never().flatten()
+        } else {
+            tokio::select! {
+                biased;
+                _ = &mut stop => {
+                    draining = true;
+                    continue;
+                }
+                message = reader.wait() => message,
             }
-            request = read_rx.recv() => request,
         };
-        let Some(request) = request else { break };
-        if let Some(output) = terminals.append_output(session_id, &request.data).await {
-            emit(&request.stream_kind.event_name(session_id), output);
+        let (stream, data) = match message {
+            Some(ChannelMsg::Data { data }) => (&data_event, data),
+            Some(ChannelMsg::ExtendedData { data, .. }) => (&error_event, data),
+            Some(ChannelMsg::Close) | None => break,
+            _ => continue,
+        };
+        if let Some(output) = terminals.append_output(session_id, &data).await {
+            emit(stream, output);
         }
     }
 }
