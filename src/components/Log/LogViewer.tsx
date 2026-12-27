@@ -32,7 +32,7 @@ export default function LogViewer() {
   const [openLogDirFailed, setOpenLogDirFailed] = useState(false);
   const [contextMenu, setContextMenu] = useState<LogContextMenu | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
-  const [copyStatus, setCopyStatus] = useState<"success" | "error" | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const copyRequestId = useRef(0);
 
   useEffect(() => {
@@ -88,14 +88,12 @@ export default function LogViewer() {
 
   const copyPath = async (filePath: string) => {
     const requestId = ++copyRequestId.current;
-    setCopyStatus(null);
-    let status: "success" | "error" = "success";
+    setCopyFailed(false);
     try {
       await writeText(filePath);
     } catch {
-      status = "error";
+      if (requestId === copyRequestId.current) setCopyFailed(true);
     }
-    if (requestId === copyRequestId.current) setCopyStatus(status);
   };
 
   const handleOpenLogDir = async () => {
@@ -239,10 +237,10 @@ export default function LogViewer() {
           {deleteStatus}
         </FeedbackMessage>
       )}
-      {copyStatus && (
-        <div role={copyStatus === "error" ? "alert" : "status"}>
-          <FeedbackMessage tone={copyStatus} className="log-viewer__status">
-            {t(copyStatus === "success" ? "logs.path_copied" : "logs.copy_path_failed")}
+      {copyFailed && (
+        <div role="alert">
+          <FeedbackMessage tone="error" className="log-viewer__status">
+            {t("logs.copy_path_failed")}
           </FeedbackMessage>
         </div>
       )}
