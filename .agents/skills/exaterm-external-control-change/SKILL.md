@@ -22,13 +22,9 @@ description: Develop ExaTerm CLI, MCP, and shared external-control operations wh
 ## Synchronize and Review
 
 - Use the applicable rows in [contract surfaces](references/contracts.md) to update consumers and documentation in the same change. For CLI changes, follow the existing [CLI contract synchronization](../exaterm-validate-change/references/cli-contract.md) procedure, including when concluding that no public contract changed.
-- For public request/result/error, permission, protocol, or GUI acknowledgement changes, delegate one independent review to `exaterm-contract-reviewer` when subagents are available. Also use it when the user explicitly requests that review. Pure internal changes with no contract impact can use local review.
-- Give the reviewer the intended behavior, exact comparison base and working-tree scope (or a bounded diff), affected entry points, and available validation evidence. Include new/untracked files when relevant. Review is read-only; the parent owns fixes and final verification.
-- If the custom role cannot be selected but delegation is available, pass `.codex/agents/exaterm-contract-reviewer.toml` as the role instructions to a general subagent and identify that fallback. If delegation is unavailable, apply the same checks locally and report that independent review was not performed.
+- Request one independent contract review under `AGENTS.md` for public request/result/error, permission, protocol, or GUI acknowledgement changes, or when explicitly requested. Internal changes without contract impact can use local review.
 
 ## Validate and Complete
 
-- Use [ExaTerm Validate Change](../exaterm-validate-change/SKILL.md) for commands, CLI synchronization, optimized-runtime checks, and the changelog decision. Do not maintain a second command list here.
-- Resolve actionable review findings within scope. Report contract changes, intentional adapter differences, completed validation, and remaining evidence gaps without terminal data or credentials.
-- Keep automated, GUI, real-device, optimized-executable, and remote analysis evidence distinct. Do not start or poll Codacy analysis as part of this Skill; retrieve it when the user requests it.
+- Follow [ExaTerm Validate Change](../exaterm-validate-change/SKILL.md) for checks and reporting. Identify any contract changes and deliberate adapter differences.
 - Publication follows the separately authorized PR workflow in `AGENTS.md`.

@@ -25,6 +25,5 @@ description: Change the existing ExaTerm React UI, CSS, or design tokens while p
 ## Validate
 
 - For CSS changes, run `pnpm run check:css` while iterating.
-- Use `.agents/skills/exaterm-validate-change/SKILL.md` for final validation and changelog decisions.
+- Follow [ExaTerm Validate Change](../exaterm-validate-change/SKILL.md) for final checks and reporting.
 - Review the relevant CSS architecture contracts and any styling reference used, terminal mount/state preservation, Settings scrolling/footer behavior and locale synchronization.
-- Distinguish automated checks from unperformed GUI, connected-session, hardware and screenshot verification.

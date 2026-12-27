@@ -33,11 +33,12 @@ Start with `src/components/Terminal/terminalOutputSyncController.ts`, `src/compo
 
 ## Logging State and Flush Ordering
 
-Start with `src/features/terminal-logging/manualLogController.ts`, `src/features/terminal-logging/manualLogBufferWriter.ts`, `src/features/terminal-logging/externalLogControl.ts`, and `src-tauri/src/logger.rs`.
+Trace capture and pending writes in `src-tauri/src/logger.rs` and operation ordering in `src-tauri/src/logger/operations.rs`. For GUI targets and acknowledgements, follow `src/features/terminal-logging/manualLogController.ts` and `src/features/terminal-logging/externalLogControl.ts`.
 
 - Treat backend logger state as authoritative when metadata is stale, especially after a metadata update fails or a tab moves. Use session identity for logger calls and tab identity for workspace updates.
-- Interleave output arrival with a flush, including the interval after the drain loop exits but before its promise settles. Verify flush completion covers queued writes and that failed writes retain ordering for retry.
-- Check flush-before-pause/stop, repeated operations, same-session overlap, and independent sessions. A metadata retry must not repeat a completed backend start/stop or overwrite a log again.
+- Interleave capture with start, pause, resume, stop and final flush. Check that pre-start and paused output stays excluded, pending writes retain order on retry, and display restoration never records output twice.
+- Move a tab with a partial line or a pending operation. Check that capture state survives the move and same-session operations serialize through workspace synchronization with the current owner. Verify a second session retains its own state.
+- Delay workspace events and check that the caller applies the returned revision before acknowledging external changes. Race close with a late start and verify the closing session cannot start a new log.
 - Revalidate a save dialog's fixed session/tab target when it resolves; switching active tabs must not redirect logging. Follow target ownership and the relevant acknowledgement if movement occurs during an external operation.
 - When log deletion changes, inspect active file identity and associated history rows before allowing deletion. Use synthetic fixtures; do not read real logs to establish lifecycle behavior.
 

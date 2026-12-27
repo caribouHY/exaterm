@@ -15,16 +15,15 @@ Run commands from the repository root in Windows PowerShell unless a user explic
 
 - Update the app version in:
   - `package.json`
-  - `pnpm-lock.yaml`
   - `src-tauri/tauri.conf.json`
   - `src-tauri/Cargo.toml`
   - the `name = "exaterm"` package entry in `src-tauri/Cargo.lock`
-- Do not update unrelated dependency versions in lockfiles just because they match the old app version.
+- Check `pnpm-lock.yaml` only if the release affects dependency resolution or the lockfile records the app version. Preserve unrelated dependency versions in both lockfiles.
 - Keep UI version displays derived from a single source when possible. The status bar currently reads `package.json` through `src/components/StatusBar/StatusBar.tsx`.
 - Search for stale hardcoded app version text before finishing, replacing the placeholders with the old and new release versions:
 
 ```powershell
-rg "ExaTerm v|<old-version>|<new-version>" src package.json pnpm-lock.yaml src-tauri/tauri.conf.json src-tauri/Cargo.toml
+rg -F -e "ExaTerm v" -e "<old-version>" -e "<new-version>" src package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
 ```
 
 ## Changelog
@@ -37,7 +36,7 @@ rg "ExaTerm v|<old-version>|<new-version>" src package.json pnpm-lock.yaml src-t
 
 ## Validation
 
-- Use `$exaterm-validate-change` to choose release validation commands before opening or updating the release PR.
+- Follow [ExaTerm Validate Change](../exaterm-validate-change/SKILL.md) for release validation and reporting.
 - Run `git status --short` and confirm only intended release-preparation files changed.
 - Do not report release prep as complete while stale old-version or new-version references remain unexplained.
 
